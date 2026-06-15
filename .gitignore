@@ -1,0 +1,17 @@
+node_modules/
+out/
+dist/
+.vite/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+*.egg-info/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+resources/bin/

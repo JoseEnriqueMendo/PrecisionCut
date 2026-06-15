@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://precisioncut.studio/schemas/project-v1.json",
+  "title": "PrecisionCut Project File",
+  "description": "JSON schema for .pcs project files (version 1.0)",
+  "type": "object",
+  "required": ["version", "created", "updated", "video", "segments", "timeline", "settings"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "const": "1.0" },
+    "created": { "type": "string", "format": "date-time" },
+    "updated": { "type": "string", "format": "date-time" },
+    "video": {
+      "type": "object",
+      "required": ["path", "proxy", "metadata"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "proxy": { "type": ["string", "null"] },
+        "metadata": { "type": ["object", "null"] }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "start", "end"],
+        "properties": {
+          "id": { "type": "string" },
+          "start": { "type": "number", "minimum": 0 },
+          "end": { "type": "number", "exclusiveMinimum": 0 },
+          "name": { "type": "string" },
+          "color": { "type": "string" },
+          "locked": { "type": "boolean" }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "required": ["zoomLevel", "scrollOffset"],
+      "properties": {
+        "zoomLevel": { "type": "number", "minimum": 0 },
+        "scrollOffset": { "type": "number", "minimum": 0 },
+        "playheadPosition": { "type": "number", "minimum": 0 }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "defaultExportFormat": { "enum": ["mp4", "mkv", "mov"] },
+        "defaultQualityProfile": { "enum": ["maximum", "balanced", "fast"] },
+        "autoSaveEnabled": { "type": "boolean" },
+        "autoSaveIntervalMs": { "type": "number", "minimum": 1000 },
+        "proxyEnabled": { "type": "boolean" },
+        "proxyResolution": { "enum": ["1280x720", "1920x1080", "854x480"] }
+      }
+    }
+  }
+}
