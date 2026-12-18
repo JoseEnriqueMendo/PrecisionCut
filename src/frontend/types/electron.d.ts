@@ -3,6 +3,7 @@ import type { IpcResult, RecentFile } from "@shared/types";
 interface ElectronAPI {
   backendUrl: string;
   fileExists: (filePath: string) => Promise<boolean>;
+  trashFile: (filePath: string) => Promise<IpcResult<void>>;
   openVideoFile: () => Promise<IpcResult<string>>;
   openVideoFiles: () => Promise<IpcResult<string[]>>;
   openProject: () => Promise<IpcResult<string>>;
@@ -43,9 +44,11 @@ interface ElectronAPI {
   ) => Promise<boolean>;
   // ── Folder utilities (plan_v2) ──────────────────────────────────────────────
   folderExists: (folderPath: string) => Promise<boolean>;
+  getDefaultFolder: (kind: "cut" | "merge" | "snapshot") => Promise<string>;
 }
 
 declare global {
+  const __BUILD_DATE__: string;
   interface Window {
     electron: ElectronAPI;
   }

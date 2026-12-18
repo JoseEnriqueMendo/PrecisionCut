@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from export.engine import build_export_command, format_command_preview
+from export.engine import build_export_command, build_encode_command, format_command_preview
 from jobs.queue import job_queue
 
 logger = logging.getLogger("precisioncut.export")
@@ -36,10 +36,16 @@ class ExportConfig(BaseModel):
 
 @router.post("/preview")
 async def preview_export(config: ExportConfig):
-    """Return the FFmpeg command that would run for this export config."""
+    """Return the FFmpeg commands for both phases of this export config."""
     try:
-        cmd = build_export_command(config.model_dump())
-        return {"command": format_command_preview(cmd)}
+        cmd_p1 = build_export_command(config.model_dump())
+        # Build Phase 2 command preview (uses a placeholder intermediate path)
+        cmd_p2 = build_encode_command(config.model_dump(), "<intermediate>.mp4")
+        return {
+            "command": format_command_preview(cmd_p1),
+            "phase1_command": format_command_preview(cmd_p1),
+            "phase2_command": format_command_preview(cmd_p2),
+        }
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -98,9 +104,22 @@ async def stream_progress(job_id: str):
             yield f"data: {json.dumps(data)}\n\n"
             if j.status in ("completed", "failed", "cancelled"):
                 break
+            # gpu_fallback_pending: keep the SSE open so the frontend receives it
             await asyncio.sleep(0.5)
 
     return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@router.post("/{job_id}/confirm-fallback")
+async def confirm_fallback(job_id: str, confirmed: bool = True):
+    """Resolve a gpu_fallback_pending job: continue with CPU (confirmed=true) or cancel."""
+    job = job_queue.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status != "gpu_fallback_pending":
+        raise HTTPException(status_code=400, detail="Job is not awaiting fallback confirmation")
+    job.resolve_fallback(confirmed)
+    return {"confirmed": confirmed}
 
 
 @router.delete("/{job_id}")

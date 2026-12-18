@@ -83,11 +83,6 @@
         "AppImage"
       ]
     },
-    "extraResources": [
-      {
-        "from": "src/backend",
-        "to": "backend"
-      }
-    ]
+    "extraResources": []
   }
 }

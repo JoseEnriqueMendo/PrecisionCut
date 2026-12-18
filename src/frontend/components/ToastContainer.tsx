@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, Info, AlertCircle, X } from 'lucide-react'
 import { useToastStore } from '../stores/toastStore'
+import { useT } from '../i18n'
 
 export function ToastContainer() {
   const message = useToastStore((s) => s.message)
   const type = useToastStore((s) => s.type)
   const hideToast = useToastStore((s) => s.hideToast)
+  const t = useT()
 
   const configs = {
     success: {
@@ -52,7 +54,7 @@ export function ToastContainer() {
               type="button"
               onClick={hideToast}
               className="ml-1 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label="Dismiss"
+              aria-label={t('common.dismiss')}
             >
               <X className="w-3.5 h-3.5" />
             </button>

@@ -5,6 +5,7 @@ interface PlayerAPI {
   pause: () => void
   seekTo: (time: number) => void
   setVolume: (v: number) => void
+  setMuted: (m: boolean) => void
   setPlaybackRate: (r: number) => void
 }
 
@@ -13,6 +14,7 @@ interface PlayerState {
   duration: number
   isPlaying: boolean
   volume: number
+  muted: boolean
   playbackRate: number
   _api: PlayerAPI | null
 
@@ -24,6 +26,7 @@ interface PlayerState {
   syncDuration: (d: number) => void
   syncPlaying: (p: boolean) => void
   syncVolume: (v: number) => void
+  syncMuted: (m: boolean) => void
 
   // Commands called by UI / keyboard shortcuts
   play: () => void
@@ -36,16 +39,37 @@ interface PlayerState {
   seekToStart: () => void
   seekToEnd: () => void
   setVolume: (v: number) => void
+  setMuted: (m: boolean) => void
+  toggleMute: () => void
   setPlaybackRate: (r: number) => void
 
   reset: () => void
+}
+
+const VOLUME_KEY = 'pcs_volume'
+const MUTED_KEY = 'pcs_muted'
+
+function loadVolume(): number {
+  try { return Math.max(0, Math.min(1, Number.parseFloat(localStorage.getItem(VOLUME_KEY) ?? '1') || 1)) }
+  catch { return 1 }
+}
+function loadMuted(): boolean {
+  try { return localStorage.getItem(MUTED_KEY) === 'true' }
+  catch { return false }
+}
+function saveVolume(v: number): void {
+  try { localStorage.setItem(VOLUME_KEY, String(v)) } catch { /* ignore */ }
+}
+function saveMuted(m: boolean): void {
+  try { localStorage.setItem(MUTED_KEY, String(m)) } catch { /* ignore */ }
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTime: 0,
   duration: 0,
   isPlaying: false,
-  volume: 1,
+  volume: loadVolume(),
+  muted: loadMuted(),
   playbackRate: 1,
   _api: null,
 
@@ -56,6 +80,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   syncDuration: (d) => set({ duration: d }),
   syncPlaying: (p) => set({ isPlaying: p }),
   syncVolume: (v) => set({ volume: v }),
+  syncMuted: (m) => set({ muted: m }),
 
   play: () => get()._api?.play(),
   pause: () => get()._api?.pause(),
@@ -83,14 +108,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     _api?.seekTo(duration)
   },
   setVolume: (v) => {
-    set({ volume: v })
-    get()._api?.setVolume(v)
+    const clamped = Math.max(0, Math.min(1, v))
+    saveVolume(clamped)
+    set({ volume: clamped })
+    get()._api?.setVolume(clamped)
+    // Dragging the volume slider while muted → auto-unmute
+    if (clamped > 0 && get().muted) get().setMuted(false)
   },
+  setMuted: (m) => {
+    saveMuted(m)
+    set({ muted: m })
+    get()._api?.setMuted(m)
+  },
+  toggleMute: () => get().setMuted(!get().muted),
   setPlaybackRate: (r) => {
     set({ playbackRate: r })
     get()._api?.setPlaybackRate(r)
   },
 
+  // Preserve volume and muted across file changes — only reset playback state
   reset: () =>
-    set({ currentTime: 0, duration: 0, isPlaying: false, volume: 1, playbackRate: 1, _api: null }),
+    set({ currentTime: 0, duration: 0, isPlaying: false, playbackRate: 1, _api: null }),
 }))

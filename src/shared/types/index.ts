@@ -75,7 +75,7 @@ export interface Project {
 
 // ─── Export ───────────────────────────────────────────────────────────────────
 
-export type ExportJobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type ExportJobStatus = 'pending' | 'running' | 'gpu_fallback_pending' | 'completed' | 'failed' | 'cancelled'
 
 export type QualityProfile = 'maximum' | 'balanced' | 'fast'
 
@@ -132,6 +132,8 @@ export interface GpuInfo {
   vram_total?: number
   vram_used?: number
   utilization?: number
+  /** All installed GPU device names (informational — only one is probed/used above). */
+  all_names?: string[]
 }
 
 export interface SystemStats {

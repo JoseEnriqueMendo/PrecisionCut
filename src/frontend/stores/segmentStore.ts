@@ -26,6 +26,30 @@ function findContaining(segs: Segment[], time: number): Segment | null {
   return segs.find((s) => time >= s.start && time <= s.end) ?? null;
 }
 
+/**
+ * Farthest left the start of `seg` can move before hitting the previous segment's end.
+ * Returns 0 if there are no segments to the left.
+ */
+function leftBarrier(segs: Segment[], seg: Segment): number {
+  let max = 0;
+  for (const s of segs) {
+    if (s.id !== seg.id && s.end <= seg.start) max = Math.max(max, s.end);
+  }
+  return max;
+}
+
+/**
+ * Farthest right the end of `seg` can move before hitting the next segment's start.
+ * Returns Infinity if there are no segments to the right.
+ */
+function rightBarrier(segs: Segment[], seg: Segment): number {
+  let min = Infinity;
+  for (const s of segs) {
+    if (s.id !== seg.id && s.start >= seg.end) min = Math.min(min, s.start);
+  }
+  return min;
+}
+
 interface SegmentState {
   segments: Segment[];
   selectedId: string | null;
@@ -81,16 +105,20 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
   // ── Smart I/O ──────────────────────────────────────────────────────────────
 
   handleI: (time) => {
-    const { segments, selectedId, _past } = get();
+    const { segments, selectedId, inPoint, _past } = get();
 
-    // Priority 1: selected segment exists → always edit it, no matter where playhead is
+    // Priority 1: selected segment exists → edit its start, then release focus.
+    // ⚠️ CRITICAL: must deselect after editing so the next I starts a fresh draft.
     if (selectedId) {
       const seg = segments.find((s) => s.id === selectedId);
       if (seg) {
+        const minStart = leftBarrier(segments, seg);
+        const newStart = Math.max(Math.min(time, seg.end - 0.033), minStart);
         set({
           segments: segments.map((s) =>
-            s.id === selectedId ? { ...s, start: time } : s,
+            s.id === selectedId ? { ...s, start: newStart } : s,
           ),
+          selectedId: null,
           inPoint: null,
           _past: pushHistory(_past, segments),
           _future: [],
@@ -99,14 +127,25 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
       }
     }
 
-    // Priority 2: segment contains the playhead → select it + edit its start
+    // Priority 2: draft is active → move the in-point (reposition draft start).
+    // Checked before "segment under playhead" so the user can freely reposition
+    // the draft start without accidentally switching to editing an existing segment.
+    if (inPoint !== null) {
+      set({ inPoint: time });
+      return;
+    }
+
+    // Priority 3: segment contains the playhead → edit its start, then release focus.
+    // ⚠️ CRITICAL: deselect after editing so the next I starts a fresh draft.
     const containing = findContaining(segments, time);
     if (containing) {
+      const minStart = leftBarrier(segments, containing);
+      const newStart = Math.max(Math.min(time, containing.end - 0.033), minStart);
       set({
         segments: segments.map((s) =>
-          s.id === containing.id ? { ...s, start: time } : s,
+          s.id === containing.id ? { ...s, start: newStart } : s,
         ),
-        selectedId: containing.id,
+        selectedId: null,
         inPoint: null,
         _past: pushHistory(_past, segments),
         _future: [],
@@ -114,21 +153,25 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
       return;
     }
 
-    // Priority 3: nothing selected, nothing under playhead → begin draft
+    // Priority 4: nothing selected, nothing under playhead → begin draft
     set({ inPoint: time });
   },
 
   handleO: (time) => {
     const { segments, selectedId, inPoint, _past } = get();
 
-    // Priority 1: selected segment exists → always edit it
+    // Priority 1: selected segment exists → edit its end, then release focus.
+    // ⚠️ CRITICAL: must deselect after editing so the next I/O starts a fresh draft.
     if (selectedId) {
       const seg = segments.find((s) => s.id === selectedId);
       if (seg) {
+        const maxEnd = rightBarrier(segments, seg);
+        const newEnd = Math.min(Math.max(time, seg.start + 0.033), maxEnd);
         set({
           segments: segments.map((s) =>
-            s.id === selectedId ? { ...s, end: time } : s,
+            s.id === selectedId ? { ...s, end: newEnd } : s,
           ),
+          selectedId: null,
           inPoint: null,
           _past: pushHistory(_past, segments),
           _future: [],
@@ -137,25 +180,17 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
       }
     }
 
-    // Priority 2: segment contains the playhead → select it + edit its end
-    const containing = findContaining(segments, time);
-    if (containing) {
-      set({
-        segments: segments.map((s) =>
-          s.id === containing.id ? { ...s, end: time } : s,
-        ),
-        selectedId: containing.id,
-        inPoint: null,
-        _past: pushHistory(_past, segments),
-        _future: [],
-      });
-      return;
-    }
-
-    // Priority 3: active draft → confirm it as a new segment
+    // Priority 2: active draft → confirm it as a new segment.
+    // Checked before "segment under playhead" so pressing O always completes
+    // the current creation flow even if the playhead lands inside an existing segment.
     if (inPoint !== null) {
-      const start = Math.min(inPoint, time);
-      const end = Math.max(inPoint, time);
+      const rawStart = Math.min(inPoint, time);
+      const rawEnd   = Math.max(inPoint, time);
+      // Clamp to the gap between adjacent segments so the draft never overlaps.
+      const leftEdge  = segments.filter(s => s.end   <= rawStart).reduce((m, s) => Math.max(m, s.end),   0);
+      const rightEdge = segments.filter(s => s.start >= rawEnd  ).reduce((m, s) => Math.min(m, s.start), Infinity);
+      const start = Math.max(rawStart, leftEdge);
+      const end   = Math.min(rawEnd,   rightEdge);
       if (end - start < 0.033) return; // too short (< 1 frame at 30fps)
       const id = crypto.randomUUID();
       const seg: Segment = {
@@ -167,7 +202,25 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
       };
       set({
         segments: [...segments, seg],
-        selectedId: id,
+        selectedId: null,
+        inPoint: null,
+        _past: pushHistory(_past, segments),
+        _future: [],
+      });
+      return;
+    }
+
+    // Priority 3: segment contains the playhead → edit its end, then release focus.
+    // ⚠️ CRITICAL: deselect after editing so the next I starts a fresh draft.
+    const containing = findContaining(segments, time);
+    if (containing) {
+      const maxEnd = rightBarrier(segments, containing);
+      const newEnd = Math.min(Math.max(time, containing.start + 0.033), maxEnd);
+      set({
+        segments: segments.map((s) =>
+          s.id === containing.id ? { ...s, end: newEnd } : s,
+        ),
+        selectedId: null,
         inPoint: null,
         _past: pushHistory(_past, segments),
         _future: [],
@@ -275,7 +328,7 @@ export const useSegmentStore = create<SegmentState>((set, get) => ({
     ];
     set({
       segments: newSegs,
-      selectedId: idB,
+      selectedId: null,
       _past: pushHistory(_past, segments),
       _future: [],
     });

@@ -24,6 +24,29 @@ function saveRecent(items: unknown[]): void {
   fs.writeFileSync(filePath, JSON.stringify(items, null, 2));
 }
 
+// Last folder used per open dialog — "cut" (Open File) and "merge" are remembered separately.
+type DirKey = "cut" | "merge";
+
+function getLastDirsPath(): string {
+  return path.join(app.getPath("userData"), "last-dirs.json");
+}
+
+function getLastDir(key: DirKey): string | undefined {
+  try {
+    const dir = JSON.parse(fs.readFileSync(getLastDirsPath(), "utf-8"))[key];
+    return dir && fs.existsSync(dir) ? dir : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function setLastDir(key: DirKey, filePath: string): void {
+  let dirs: Record<string, string> = {};
+  try { dirs = JSON.parse(fs.readFileSync(getLastDirsPath(), "utf-8")); } catch { /* first write */ }
+  dirs[key] = path.dirname(filePath);
+  try { fs.writeFileSync(getLastDirsPath(), JSON.stringify(dirs, null, 2)); } catch { /* non-critical */ }
+}
+
 export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.FILE_EXISTS, (_e, filePath: string) => {
     return fs.existsSync(filePath);
@@ -32,6 +55,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.DIALOG_OPEN_FILE, async () => {
     const result = await dialog.showOpenDialog({
       title: "Open Video File",
+      defaultPath: getLastDir("cut"),
       filters: [
         {
           name: "Video Files",
@@ -44,12 +68,14 @@ export function registerIpcHandlers(): void {
     if (result.canceled || result.filePaths.length === 0) {
       return { success: false };
     }
+    setLastDir("cut", result.filePaths[0]);
     return { success: true, data: result.filePaths[0] };
   });
 
   ipcMain.handle(IPC.DIALOG_OPEN_FILES, async () => {
     const result = await dialog.showOpenDialog({
       title: "Select Videos to Merge",
+      defaultPath: getLastDir("merge"),
       filters: [
         {
           name: "Video Files",
@@ -62,6 +88,7 @@ export function registerIpcHandlers(): void {
     if (result.canceled || result.filePaths.length === 0) {
       return { success: false };
     }
+    setLastDir("merge", result.filePaths[0]);
     return { success: true, data: result.filePaths };
   });
 
@@ -130,6 +157,16 @@ export function registerIpcHandlers(): void {
     return app.getVersion();
   });
 
+  // Recycle Bin, not unlink — recoverable if the user regrets it.
+  ipcMain.handle(IPC.FILE_TRASH, async (_e, filePath: string) => {
+    try {
+      await shell.trashItem(filePath);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  });
+
   ipcMain.handle(IPC.APP_OPEN_FOLDER, async (_e, folderPath: string) => {
     await shell.openPath(folderPath);
     return { success: true };
@@ -176,6 +213,11 @@ export function registerIpcHandlers(): void {
     if (result.canceled || result.filePaths.length === 0)
       return { success: false };
     return { success: true, data: result.filePaths[0] };
+  });
+
+  ipcMain.handle(IPC.OUTPUT_DEFAULT_FOLDER, (_e, kind: "cut" | "merge" | "snapshot") => {
+    if (kind === "snapshot") return path.join(app.getPath("pictures"), "PrecisionCut");
+    return path.join(app.getPath("videos"), "PrecisionCut", kind === "merge" ? "Merge" : "Cut");
   });
 
   ipcMain.handle(IPC.AUTOSAVE_GET_DEFAULT_STORAGE, () => {

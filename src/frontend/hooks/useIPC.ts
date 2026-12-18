@@ -9,7 +9,15 @@ function getElectron() {
   return window.electron ?? null;
 }
 
+// Built once: window.electron never changes, and callers put `ipc` in effect/callback
+// deps — a fresh object per render made those effects re-run forever (IPC flood).
+let cached: ReturnType<typeof buildIPC> | null = null;
+
 export function useIPC() {
+  return (cached ??= buildIPC());
+}
+
+function buildIPC() {
   const electron = getElectron();
 
   return {
@@ -55,6 +63,11 @@ export function useIPC() {
     readProject: (filePath: string): Promise<IpcResult<unknown>> =>
       electron
         ? electron.readProject(filePath)
+        : Promise.resolve({ success: false, error: "Not in Electron" }),
+
+    trashFile: (filePath: string): Promise<IpcResult<void>> =>
+      electron
+        ? electron.trashFile(filePath)
         : Promise.resolve({ success: false, error: "Not in Electron" }),
 
     openFolder: (folderPath: string): Promise<IpcResult<void>> =>

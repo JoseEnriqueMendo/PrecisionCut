@@ -23,6 +23,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMergeStore } from "../stores/mergeStore";
+import { useT, type TKey } from "../i18n";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useToastStore } from "../stores/toastStore";
 import { useIPC } from "../hooks/useIPC";
@@ -54,6 +55,7 @@ function formatDuration(seconds: number): string {
 }
 
 export function MergePage({ onBack }: Props) {
+  const t = useT();
   const ipc = useIPC();
   const toast = useToastStore();
 
@@ -81,7 +83,7 @@ export function MergePage({ onBack }: Props) {
   const setSelectedMergeMode = useMergeStore((s) => s.setSelectedMergeMode);
   const runAnalysis = useMergeStore((s) => s.runAnalysis);
 
-  const projectStorageFolder = useSettingsStore((s) => s.projectStorageFolder);
+  const mergeOutputFolder = useSettingsStore((s) => s.mergeOutputFolder);
 
   // Real-time job status states
   const [jobStatus, setJobStatus] = useState<string | null>(null);
@@ -94,21 +96,15 @@ export function MergePage({ onBack }: Props) {
 
   const eventSourceRef = useRef<EventSource | null>(null);
 
-  // Set default output folder based on settings or first added file
+  // Default output folder: the "Merge" folder from Settings
   useEffect(() => {
-    if (!outputFolder) {
-      if (projectStorageFolder) {
-        setOutputFolder(projectStorageFolder);
-      } else if (files.length > 0) {
-        // Extract parent directory of the first file
-        const firstPath = files[0].path;
-        const match = firstPath.match(/^(.*)[\\/][^\\/]+$/);
-        if (match && match[1]) {
-          setOutputFolder(match[1]);
-        }
-      }
+    if (outputFolder) return;
+    if (mergeOutputFolder) {
+      setOutputFolder(mergeOutputFolder);
+      return;
     }
-  }, [files, outputFolder, projectStorageFolder, setOutputFolder]);
+    window.electron?.getDefaultFolder("merge").then(setOutputFolder);
+  }, [outputFolder, mergeOutputFolder, setOutputFolder]);
 
   // Auto-trigger analysis whenever the file list changes (with 1.5s debounce)
   useEffect(() => {
@@ -172,7 +168,7 @@ export function MergePage({ onBack }: Props) {
         await addFiles(res.data);
       }
     } catch (err) {
-      toast.showToast("Failed to select files", "error");
+      toast.showToast(t("merge.selectFailed"), "error");
     }
   };
 
@@ -184,22 +180,22 @@ export function MergePage({ onBack }: Props) {
         setOutputFolder(res.data);
       }
     } catch (err) {
-      toast.showToast("Failed to select directory", "error");
+      toast.showToast(t("merge.dirFailed"), "error");
     }
   };
 
   // Start the video merge process
   const handleMerge = async () => {
     if (files.length < 2) {
-      toast.showToast("Please select at least 2 videos to merge.", "info");
+      toast.showToast(t("merge.needTwo"), "info");
       return;
     }
     if (!outputFolder) {
-      toast.showToast("Please specify an output folder.", "info");
+      toast.showToast(t("merge.needFolder"), "info");
       return;
     }
     if (!outputName.trim()) {
-      toast.showToast("Please specify an output filename.", "info");
+      toast.showToast(t("merge.needName"), "info");
       return;
     }
 
@@ -216,6 +212,9 @@ export function MergePage({ onBack }: Props) {
     const output_path = `${outputFolder}/${filename}`.replace(/\/+/g, "/");
 
     try {
+      // The default Merge folder may not exist yet
+      await window.electron?.createFolder(outputFolder);
+
       // 1. Validate merge on the backend
       const valRes = await api.validateMerge({
         files: files.map((f) => ({
@@ -227,7 +226,7 @@ export function MergePage({ onBack }: Props) {
       });
 
       if (!valRes.success) {
-        throw new Error("Validation failed.");
+        throw new Error(t("merge.validationFailed"));
       }
 
       // 2. Start the merge job
@@ -251,7 +250,7 @@ export function MergePage({ onBack }: Props) {
       setJobStatus(startRes.status);
       setJobProgress(0);
     } catch (err: any) {
-      const detail = err.message || "Verification or processing error.";
+      const detail = err.message || t("merge.processingError");
       setJobError(detail);
       toast.showToast(detail, "error");
     } finally {
@@ -266,9 +265,9 @@ export function MergePage({ onBack }: Props) {
       await api.cancelJob(activeMergeJobId);
       setJobStatus("cancelled");
       setActiveMergeJobId(null);
-      toast.showToast("Merge cancelled by user", "info");
+      toast.showToast(t("merge.cancelledToast"), "info");
     } catch (err) {
-      toast.showToast("Failed to cancel merge", "error");
+      toast.showToast(t("merge.cancelFailed"), "error");
     }
   };
 
@@ -304,7 +303,7 @@ export function MergePage({ onBack }: Props) {
           </button>
           <div className="h-4 w-[1px] bg-border" />
           <h1 className="text-sm font-semibold tracking-wide">
-            Merge Videos (Fusión de Videos)
+            {t("merge.title")}
           </h1>
         </div>
       </header>
@@ -315,14 +314,14 @@ export function MergePage({ onBack }: Props) {
         <div className="flex-1 flex flex-col min-w-0 border-r border-border p-6 overflow-y-auto">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-              Video Playlist
+              {t("merge.playlist")}
             </h2>
             {files.length > 0 && !isProcessing && (
               <button
                 onClick={handleSelectFiles}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-brand text-brand-foreground hover:bg-brand-hover transition-colors shadow-lg shadow-brand/10"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Videos
+                <Plus className="w-3.5 h-3.5" /> {t("merge.addVideos")}
               </button>
             )}
           </div>
@@ -338,7 +337,7 @@ export function MergePage({ onBack }: Props) {
             <div className="flex flex-col items-center justify-center py-16 gap-3">
               <Loader2 className="w-8 h-8 text-brand animate-spin" />
               <p className="text-xs text-muted-foreground">
-                Probing media streams and calculating file details...
+                {t("merge.probing")}
               </p>
             </div>
           )}
@@ -353,11 +352,10 @@ export function MergePage({ onBack }: Props) {
                 <Film className="w-6 h-6" />
               </div>
               <h3 className="text-sm font-medium mb-1">
-                Select Videos to Merge
+                {t("merge.selectTitle")}
               </h3>
               <p className="text-xs text-muted-foreground text-center max-w-xs px-4">
-                Click here to browse files on your computer. Reorder and merge
-                them seamlessly into a single file.
+                {t("merge.selectBody")}
               </p>
             </div>
           ) : (
@@ -397,7 +395,7 @@ export function MergePage({ onBack }: Props) {
                           onClick={() => moveUp(index)}
                           disabled={index === 0}
                           className="p-1.5 rounded hover:bg-white/5 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-20 disabled:hover:bg-transparent"
-                          title="Move Up"
+                          title={t("merge.moveUp")}
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -405,14 +403,14 @@ export function MergePage({ onBack }: Props) {
                           onClick={() => moveDown(index)}
                           disabled={index === files.length - 1}
                           className="p-1.5 rounded hover:bg-white/5 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-20 disabled:hover:bg-transparent"
-                          title="Move Down"
+                          title={t("merge.moveDown")}
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => removeFile(index)}
                           className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-                          title="Remove File"
+                          title={t("merge.remove")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -429,26 +427,26 @@ export function MergePage({ onBack }: Props) {
         <div className="w-80 border-l border-border p-6 flex flex-col gap-6 overflow-y-auto shrink-0 bg-[#0b0b0f]">
           <div>
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">
-              Target Settings
+              {t("merge.target")}
             </h2>
             <div className="space-y-4">
               {/* Output Directory Field */}
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                  Output Folder
+                  {t("merge.outputFolder")}
                 </label>
                 <div className="flex items-center gap-2">
                   <div
                     className="flex-1 min-w-0 bg-[#0f0f13] border border-border/80 rounded-lg px-3 py-2 text-xs font-mono truncate text-muted-foreground"
                     title={outputFolder || ""}
                   >
-                    {outputFolder || "No folder chosen"}
+                    {outputFolder || t("merge.noFolder")}
                   </div>
                   <button
                     onClick={handleSelectFolder}
                     disabled={isProcessing}
                     className="p-2 rounded-lg bg-[#16161f] border border-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors shrink-0 disabled:opacity-30"
-                    title="Choose Folder"
+                    title={t("merge.chooseFolder")}
                   >
                     <FolderOpen className="w-4 h-4" />
                   </button>
@@ -458,18 +456,18 @@ export function MergePage({ onBack }: Props) {
               {/* Filename Field */}
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                  Output Filename
+                  {t("merge.outputName")}
                 </label>
                 <input
                   type="text"
                   value={outputName}
                   onChange={(e) => setOutputName(e.target.value)}
-                  placeholder="e.g. Vacation - FULL"
+                  placeholder={t("merge.namePlaceholder")}
                   disabled={isProcessing}
                   className="w-full bg-[#0f0f13] border border-border/80 focus:border-brand rounded-lg px-3 py-2 text-xs focus:outline-none transition-colors placeholder:text-muted-foreground/40 disabled:opacity-50"
                 />
                 <p className="text-[9px] text-muted-foreground/60 italic font-sans mt-0.5">
-                  Extension will match the first video.
+                  {t("merge.extHint")}
                 </p>
               </div>
             </div>
@@ -482,17 +480,17 @@ export function MergePage({ onBack }: Props) {
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-                  Compatibility
+                  {t("merge.compatibility")}
                 </h2>
                 {!isAnalyzing && (
                   <button
                     onClick={runAnalysis}
                     disabled={isProcessing}
                     className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-30"
-                    title="Re-analyze compatibility"
+                    title={t("merge.reanalyzeTitle")}
                   >
                     <RefreshCw className="w-3 h-3" />
-                    Re-analyze
+                    {t("merge.reanalyze")}
                   </button>
                 )}
               </div>
@@ -500,7 +498,7 @@ export function MergePage({ onBack }: Props) {
               {isAnalyzing && (
                 <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Analyzing compatibility…
+                  {t("merge.analyzing")}
                 </div>
               )}
 
@@ -535,11 +533,11 @@ export function MergePage({ onBack }: Props) {
                     <div className="min-w-0">
                       <p>
                         {compatibilityReport.status === "compatible"
-                          ? "Compatible — Direct Merge Available"
+                          ? t("merge.compatible")
                           : compatibilityReport.status ===
                               "compatible_with_reencode"
-                            ? "Compatible with Re-encode"
-                            : "Merge May Fail"}
+                            ? t("merge.compatibleReencode")
+                            : t("merge.mayFail")}
                       </p>
                       <p className="text-[10px] opacity-70 mt-0.5">
                         {compatibilityReport.summary}
@@ -549,7 +547,7 @@ export function MergePage({ onBack }: Props) {
 
                   {/* Confidence */}
                   <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                    <span>Confidence</span>
+                    <span>{t("merge.confidence")}</span>
                     <span className="font-mono font-semibold text-foreground">
                       {compatibilityReport.confidence}%
                     </span>
@@ -584,7 +582,7 @@ export function MergePage({ onBack }: Props) {
                           <p className="font-semibold">{issue.description}</p>
                           {issue.suggested_fix && (
                             <p className="opacity-70 mt-0.5">
-                              Fix: {issue.suggested_fix}
+                              {t("merge.fix", { fix: issue.suggested_fix })}
                             </p>
                           )}
                         </div>
@@ -595,29 +593,29 @@ export function MergePage({ onBack }: Props) {
                   {/* Merge mode selector */}
                   <div className="space-y-2">
                     <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                      Merge Mode
+                      {t("merge.mode")}
                     </p>
                     <div className="grid grid-cols-3 gap-1.5">
                       {[
                         {
                           id: "fast" as const,
-                          label: "Fast",
+                          label: t("merge.modeFast"),
                           icon: Zap,
-                          desc: "Stream copy",
+                          desc: t("merge.modeFastDesc"),
                           disabled: compatibilityReport.status !== "compatible",
                         },
                         {
                           id: "safe" as const,
-                          label: "Safe",
+                          label: t("merge.modeSafe"),
                           icon: Shield,
-                          desc: "Re-encode",
+                          desc: t("merge.modeSafeDesc"),
                           disabled: false,
                         },
                         {
                           id: "force" as const,
-                          label: "Force",
+                          label: t("merge.modeForce"),
                           icon: Wrench,
-                          desc: "Normalize",
+                          desc: t("merge.modeForceDesc"),
                           disabled: false,
                         },
                       ].map((m) => (
@@ -627,7 +625,7 @@ export function MergePage({ onBack }: Props) {
                           disabled={m.disabled || isProcessing}
                           title={
                             m.disabled
-                              ? "Only available when all files are fully compatible"
+                              ? t("merge.fastOnly")
                               : m.desc
                           }
                           className={[
@@ -653,23 +651,23 @@ export function MergePage({ onBack }: Props) {
           {/* Merge Summary */}
           <div>
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
-              Merge Summary
+              {t("merge.summary")}
             </h2>
             <div className="bg-[#0f0f13]/60 border border-border/40 rounded-xl p-3.5 space-y-2.5 font-mono text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Total Files:</span>
+                <span className="text-muted-foreground">{t("merge.totalFiles")}</span>
                 <span className="text-foreground font-semibold">
                   {files.length}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Total Duration:</span>
+                <span className="text-muted-foreground">{t("merge.totalDuration")}</span>
                 <span className="text-foreground font-semibold">
                   {formatDuration(totalDuration)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Combined Size:</span>
+                <span className="text-muted-foreground">{t("merge.combinedSize")}</span>
                 <span className="text-foreground font-semibold">
                   {formatBytes(totalSize)}
                 </span>
@@ -692,10 +690,10 @@ export function MergePage({ onBack }: Props) {
               >
                 {isSubmitting ? (
                   <span className="flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Verifying...
+                    <Loader2 className="w-4 h-4 animate-spin" /> {t("merge.verifying")}
                   </span>
                 ) : (
-                  "Merge Videos"
+                  t("merge.title")
                 )}
               </button>
             ) : (
@@ -704,7 +702,7 @@ export function MergePage({ onBack }: Props) {
                 <div className="bg-[#0f0f13] border border-border/80 rounded-xl p-4 space-y-4">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold capitalize text-brand">
-                      {jobStatus}
+                      {jobStatus && t(`status.${jobStatus}` as TKey)}
                     </span>
                     <span className="text-muted-foreground font-mono">
                       {Math.round(jobProgress)}%
@@ -721,7 +719,7 @@ export function MergePage({ onBack }: Props) {
                   <div className="grid grid-cols-2 gap-2 text-[10px] text-muted-foreground font-mono">
                     {jobSpeed != null && isRunning && (
                       <div>
-                        Speed:{" "}
+                        {t("merge.speed")}{" "}
                         <span className="text-foreground font-semibold">
                           {jobSpeed.toFixed(1)}x
                         </span>
@@ -750,7 +748,7 @@ export function MergePage({ onBack }: Props) {
                   onClick={handleCancelMerge}
                   className="w-full py-2 rounded-xl text-xs font-semibold border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors"
                 >
-                  Cancel Merge
+                  {t("merge.cancelMerge")}
                 </button>
               </div>
             )}
@@ -778,18 +776,17 @@ export function MergePage({ onBack }: Props) {
                     <div>
                       <h3 className="text-sm font-bold tracking-wide">
                         {isCompleted
-                          ? "Merge Completed Successfully!"
+                          ? t("merge.doneTitle")
                           : isCancelled
-                            ? "Merge Cancelled"
-                            : "Merge Failed"}
+                            ? t("merge.cancelledTitle")
+                            : t("merge.failedTitle")}
                       </h3>
                       <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
                         {isCompleted
-                          ? "Videos have been merged and re-encoded using FFmpeg."
+                          ? t("merge.doneBody")
                           : isCancelled
-                            ? "The operation was stopped at your request."
-                            : jobError ||
-                              "An error occurred during FFmpeg execution."}
+                            ? t("merge.cancelledBody")
+                            : jobError || t("merge.failedBody")}
                       </p>
                     </div>
 
@@ -805,7 +802,7 @@ export function MergePage({ onBack }: Props) {
                           onClick={handleOpenFolder}
                           className="w-full py-2.5 rounded-lg text-xs font-bold bg-[#16161f] border border-border hover:bg-white/5 text-foreground transition-all flex items-center justify-center gap-2"
                         >
-                          <FolderOpen className="w-4 h-4" /> Open Output Folder
+                          <FolderOpen className="w-4 h-4" /> {t("merge.openOutput")}
                         </button>
                       )}
                       <button
@@ -820,7 +817,7 @@ export function MergePage({ onBack }: Props) {
                         }}
                         className="w-full py-2.5 rounded-lg text-xs font-bold bg-brand text-brand-foreground hover:bg-brand-hover active:scale-95 transition-all"
                       >
-                        {isCompleted ? "Merge Another Video" : "Retry"}
+                        {isCompleted ? t("merge.another") : t("merge.retry")}
                       </button>
                       <button
                         onClick={() => {
@@ -829,7 +826,7 @@ export function MergePage({ onBack }: Props) {
                         }}
                         className="w-full py-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-white/5 rounded-lg transition-all"
                       >
-                        Back to Home
+                        {t("merge.home")}
                       </button>
                     </div>
                   </div>

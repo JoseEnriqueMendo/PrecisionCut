@@ -3,6 +3,7 @@ import { usePlayerStore } from '../stores/playerStore'
 import { useVideoStore } from '../stores/videoStore'
 import { useSegmentStore } from '../stores/segmentStore'
 import { useSettingsStore } from '../stores/settingsStore'
+import { takeSnapshot } from '../lib/snapshot'
 
 function isTypingTarget(el: HTMLElement): boolean {
   return (
@@ -30,6 +31,8 @@ export function useKeyboardShortcuts() {
   const undo           = useSegmentStore((s) => s.undo)
   const redo           = useSegmentStore((s) => s.redo)
   const splitAtTime    = useSegmentStore((s) => s.splitAtTime)
+  const selectSegment  = useSegmentStore((s) => s.selectSegment)
+  const clearDraft     = useSegmentStore((s) => s.clearDraft)
 
   const fps = useVideoStore((s) => s.file?.metadata?.fps ?? 30)
   const fpsRef = useRef(fps)
@@ -41,6 +44,13 @@ export function useKeyboardShortcuts() {
   const seekStepLargeRef = useRef(seekStepLarge)
   useEffect(() => { seekStepRef.current = seekStep },           [seekStep])
   useEffect(() => { seekStepLargeRef.current = seekStepLarge }, [seekStepLarge])
+
+  const keyIn  = useSettingsStore((s) => s.keyIn)
+  const keyOut = useSettingsStore((s) => s.keyOut)
+  const keyInRef  = useRef(keyIn)
+  const keyOutRef = useRef(keyOut)
+  useEffect(() => { keyInRef.current = keyIn.toLowerCase() },   [keyIn])
+  useEffect(() => { keyOutRef.current = keyOut.toLowerCase() }, [keyOut])
 
   useEffect(() => {
     const onPlayback = (e: KeyboardEvent): boolean => {
@@ -55,23 +65,27 @@ export function useKeyboardShortcuts() {
         case 'j': case 'J': e.preventDefault(); setPlaybackRate(0.5); return true
         case 'k': case 'K': e.preventDefault(); pause();              return true
         case 'l': case 'L': e.preventDefault(); setPlaybackRate(2);   return true
+        case 's': case 'S':
+          if (keyInRef.current === 's' || keyOutRef.current === 's') return false // user rebound I/O to S
+          e.preventDefault(); void takeSnapshot(); return true
         default: return false
       }
     }
 
     const onEditing = (e: KeyboardEvent): boolean => {
+      const key = e.key.toLowerCase()
+      if (key === keyInRef.current) {
+        e.preventDefault()
+        handleI(usePlayerStore.getState().currentTime)
+        return true
+      }
+      if (key === keyOutRef.current) {
+        e.preventDefault()
+        handleO(usePlayerStore.getState().currentTime)
+        return true
+      }
+
       switch (e.key) {
-        case 'i': case 'I':
-          e.preventDefault()
-          handleI(usePlayerStore.getState().currentTime)
-          return true
-
-        case 'o': case 'O': {
-          e.preventDefault()
-          handleO(usePlayerStore.getState().currentTime)
-          return true
-        }
-
         case 'Delete': case 'Backspace': {
           e.preventDefault()
           const t = usePlayerStore.getState().currentTime
@@ -88,6 +102,13 @@ export function useKeyboardShortcuts() {
           const seg = segments.find((s) => s.id === selectedId)
           const t   = usePlayerStore.getState().currentTime
           if (seg && t > seg.start && t < seg.end) splitAtTime(selectedId, t, fpsRef.current)
+          return true
+        }
+
+        case 'Escape': {
+          e.preventDefault()
+          clearDraft()
+          selectSegment(null)
           return true
         }
 
@@ -114,6 +135,6 @@ export function useKeyboardShortcuts() {
     return () => globalThis.removeEventListener('keydown', handler)
   }, [
     togglePlay, pause, nextFrame, prevFrame, seekBy, seekToStart, seekToEnd, setPlaybackRate,
-    handleI, handleO, removeAtTime, removeSelected, undo, redo, splitAtTime,
+    handleI, handleO, removeAtTime, removeSelected, undo, redo, splitAtTime, selectSegment, clearDraft,
   ])
 }

@@ -1,5 +1,6 @@
 import { FolderOpen, AlertTriangle } from 'lucide-react'
 import type { Project } from '@shared/types'
+import { useT } from '../i18n'
 
 interface Props {
   project: Project
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function RelocateVideoDialog({ project, onConfirm, onCancel }: Props) {
+  const t = useT()
   async function handleBrowse() {
     if (typeof window === 'undefined' || !window.electron) return
     const res = await window.electron.openVideoFile()
@@ -23,9 +25,9 @@ export function RelocateVideoDialog({ project, onConfirm, onCancel }: Props) {
         <div className="flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
           <div>
-            <h2 className="text-sm font-semibold text-foreground">Video file not found</h2>
+            <h2 className="text-sm font-semibold text-foreground">{t('relocate.title')}</h2>
             <p className="text-xs text-muted-foreground mt-1">
-              The project references a video that could not be located. Please choose its new location.
+              {t('relocate.body')}
             </p>
           </div>
         </div>
@@ -45,7 +47,7 @@ export function RelocateVideoDialog({ project, onConfirm, onCancel }: Props) {
             onClick={onCancel}
             className="flex-1 py-2 px-4 rounded-lg text-sm border border-border text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -53,7 +55,7 @@ export function RelocateVideoDialog({ project, onConfirm, onCancel }: Props) {
             className="flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-lg text-sm bg-brand text-white hover:bg-brand-bright transition-colors"
           >
             <FolderOpen className="w-4 h-4" />
-            Browse
+            {t('relocate.browse')}
           </button>
         </div>
       </div>

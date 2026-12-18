@@ -7,9 +7,12 @@ import logging
 import os
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from ffmpeg.gpu_detector import get_gpu_info
 from ffmpeg.progress import estimate_eta, estimate_progress, parse_progress_block
+
+from export.profiles import build_concat_safe_params
 
 if TYPE_CHECKING:
     from jobs.queue import ExportJob
@@ -39,23 +42,28 @@ async def run_merge(job: ExportJob):
     if total_duration <= 0:
         total_duration = 1.0
 
-    # Build concat list file
-    concat_lines = []
     for f in files:
         path = f.get("path")
         if not os.path.isfile(path):
             raise FileNotFoundError(f"Source video file not found: {path}")
-        formatted = path.replace("\\", "/").replace("'", "\\'")
-        concat_lines.append(f"file '{formatted}'")
-
-    temp_dir = tempfile.gettempdir()
-    concat_path = os.path.join(temp_dir, f"concat_{job.id}.txt")
-    with open(concat_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(concat_lines) + "\n")
 
     logger.info(
         "Starting merge job %s (mode=%s, duration=%.2fs)", job.id, mode, total_duration
     )
+
+    # Detect GPU encoder once for this job
+    gpu_info = get_gpu_info()
+    gpu_hevc = (
+        gpu_info.get("encoder_hevc")
+        if gpu_info and gpu_info.get("type") != "software"
+        else None
+    )
+    gpu_h264 = (
+        gpu_info.get("encoder_h264")
+        if gpu_info and gpu_info.get("type") != "software"
+        else None
+    )
+    gpu_encoder = gpu_hevc or gpu_h264
 
     # Progress reader — shared across all commands
     async def run_cmd(cmd: list) -> int:
@@ -80,6 +88,12 @@ async def run_merge(job: ExportJob):
                         job.speed = parsed.get("speed")
                         job.fps = parsed.get("fps")
                         job.eta = estimate_eta(ct, total_duration, job.speed)
+                elif line:
+                    lower = line.lower()
+                    if any(kw in lower for kw in ("error", "failed", "invalid", "unable", "cannot", "no such")):
+                        logger.warning("FFmpeg [merge %s]: %s", job.id, line)
+                    else:
+                        logger.debug("FFmpeg [merge %s]: %s", job.id, line)
                 if job.status == "cancelled":
                     proc.kill()
                     return
@@ -93,23 +107,31 @@ async def run_merge(job: ExportJob):
         job.fps = None
         job.eta = None
 
+    n = len(files)
+    file_paths = [f.get("path") for f in files]
+    concat_path: str | None = None
+
     try:
         if mode == "fast":
-            # Stream copy — no re-encoding. Only safe when files are fully compatible.
+            # Stream copy — no re-encoding, no decoding. Safe when files are fully
+            # compatible. The concat demuxer is fine here because -c copy never
+            # decodes HEVC, so there are no decoder-state issues at boundaries.
+            concat_lines = ["ffconcat version 1.0"]
+            for path in file_paths:
+                formatted = path.replace("\\", "/").replace("'", "\\'")
+                concat_lines.append(f"file '{formatted}'")
+
+            temp_dir = tempfile.gettempdir()
+            concat_path = os.path.join(temp_dir, f"concat_{job.id}.txt")
+            with open(concat_path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(concat_lines) + "\n")
+
             cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                concat_path,
-                "-c",
-                "copy",
-                "-progress",
-                "pipe:2",
-                "-nostats",
+                ffmpeg_bin, "-y",
+                "-f", "concat", "-safe", "0",
+                "-i", concat_path,
+                "-c", "copy",
+                "-progress", "pipe:2", "-nostats",
                 output_path,
             ]
             rc = await run_cmd(cmd)
@@ -118,121 +140,93 @@ async def run_merge(job: ExportJob):
                     f"Fast merge (stream copy) failed with exit code {rc}"
                 )
 
-        elif mode == "force":
-            # Force merge: full re-encode with normalization filters to fix incompatibilities.
-            target_w = config.get("target_width")
-            target_h = config.get("target_height")
-            target_fps = config.get("target_fps")
+        else:
+            # safe and force modes: use individual -i inputs + filter_complex concat.
+            #
+            # Why NOT -f concat for re-encode:
+            # The concat demuxer feeds all files through a single shared HEVC decoder.
+            # When it switches to a new independently-encoded file the decoder inherits
+            # stale SPS/PPS and reference-picture state from the previous file, causing
+            # cascading "No ref lists in SPS" / "Skipping invalid undecodable NALU"
+            # errors that corrupt frames at every file boundary. Using separate -i
+            # inputs gives each file its own decoder instance — no shared state.
 
-            vf_parts = []
+            target_w = config.get("target_width") if mode == "force" else None
+            target_h = config.get("target_height") if mode == "force" else None
+            target_fps = config.get("target_fps") if mode == "force" else None
+
+            # Per-input video filter chain
+            vf_prefix = ""
             if target_w and target_h:
-                vf_parts.append(f"scale={target_w}:{target_h}:flags=lanczos")
+                vf_prefix += f"scale={target_w}:{target_h}:flags=lanczos,"
             if target_fps:
-                vf_parts.append(f"fps={target_fps}")
-            vf_parts.append("format=yuv420p")
-            vf = ",".join(vf_parts)
+                vf_prefix += f"fps={target_fps},"
+            per_video = f"{vf_prefix}format=yuv420p"
+
+            # Per-input audio: normalize to 48 kHz stereo before concat
+            per_audio = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+
+            # Build filter_complex:
+            # [0:v]<vf>[v0];[0:a]<af>[a0];...;[v0][a0][v1][a1]...concat=n=N:v=1:a=1[vout][aout]
+            filter_parts = []
+            for i in range(n):
+                filter_parts.append(f"[{i}:v]{per_video}[v{i}]")
+                filter_parts.append(f"[{i}:a]{per_audio}[a{i}]")
+            concat_in = "".join(f"[v{i}][a{i}]" for i in range(n))
+            filter_parts.append(f"{concat_in}concat=n={n}:v=1:a=1[vout][aout]")
+            filter_complex = ";".join(filter_parts)
+
+            input_args: list[str] = []
+            for path in file_paths:
+                input_args.extend(["-i", path])
 
             base_args = [
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                concat_path,
-                "-vf",
-                vf,
-                "-c:a",
-                "aac",
-                "-b:a",
-                "320k",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-progress",
-                "pipe:2",
-                "-nostats",
+                ffmpeg_bin, "-y",
+                *input_args,
+                "-filter_complex", filter_complex,
+                "-map", "[vout]",
+                "-map", "[aout]",
+                "-c:a", "aac", "-b:a", "320k",
+                "-progress", "pipe:2", "-nostats",
             ]
 
-            # Try GPU first
-            gpu_cmd = base_args + [
-                "-c:v",
-                "hevc_nvenc",
-                "-preset",
-                "p7",
-                "-cq",
-                "18",
-                output_path,
-            ]
-            rc = await run_cmd(gpu_cmd)
-            if rc != 0 and job.status != "cancelled":
-                logger.warning("Force-merge GPU failed, falling back to CPU")
-                reset_stats()
-                cpu_cmd = base_args + [
-                    "-c:v",
-                    "libx265",
-                    "-crf",
-                    "18",
-                    "-preset",
-                    "slow",
+            enc_type = "hevc" if gpu_encoder and "hevc" in gpu_encoder else "h264"
+
+            rc = 1  # start at failure so CPU runs if there is no GPU encoder
+            if gpu_encoder:
+                gpu_cmd = base_args + [
+                    "-c:v", gpu_encoder,
+                    "-rc", "vbr",
+                    "-preset", "p7",
+                    "-cq", "18",
+                    *build_concat_safe_params(enc_type, gpu_encoder),
                     output_path,
                 ]
-                rc = await run_cmd(cpu_cmd)
+                logger.debug(
+                    "Merge GPU (%s): %s", gpu_encoder, " ".join(gpu_cmd)
+                )
+                rc = await run_cmd(gpu_cmd)
                 if rc != 0 and job.status != "cancelled":
-                    raise RuntimeError(
-                        f"Force merge CPU fallback failed with exit code {rc}"
+                    logger.warning(
+                        "Merge GPU (%s) failed (code %d), falling back to CPU",
+                        gpu_encoder, rc,
                     )
+                    reset_stats()
 
-        else:  # safe (default) — re-encode, GPU with CPU fallback
-            base_args = [
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                concat_path,
-                "-c:a",
-                "aac",
-                "-b:a",
-                "320k",
-                "-progress",
-                "pipe:2",
-                "-nostats",
-            ]
-            gpu_cmd = base_args + [
-                "-c:v",
-                "hevc_nvenc",
-                "-preset",
-                "p7",
-                "-cq",
-                "18",
-                output_path,
-            ]
-            rc = await run_cmd(gpu_cmd)
             if rc != 0 and job.status != "cancelled":
-                logger.warning("Safe-merge GPU failed, falling back to CPU")
-                reset_stats()
                 cpu_cmd = base_args + [
-                    "-c:v",
-                    "libx265",
-                    "-crf",
-                    "18",
-                    "-preset",
-                    "slow",
+                    "-c:v", "libx265", "-crf", "18", "-preset", "medium",
+                    *build_concat_safe_params("hevc", None),
                     output_path,
                 ]
                 rc = await run_cmd(cpu_cmd)
                 if rc != 0 and job.status != "cancelled":
                     raise RuntimeError(
-                        f"Safe merge CPU fallback failed with exit code {rc}"
+                        f"{mode.capitalize()} merge CPU fallback failed with exit code {rc}"
                     )
 
     finally:
-        if os.path.exists(concat_path):
+        if concat_path and os.path.exists(concat_path):
             try:
                 os.remove(concat_path)
             except Exception as e:

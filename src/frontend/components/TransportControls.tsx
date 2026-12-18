@@ -10,12 +10,16 @@ import {
   Scissors,
   Download,
   List,
+  Camera,
 } from "lucide-react";
 import { usePlayerStore } from "../stores/playerStore";
 import { useVideoStore } from "../stores/videoStore";
 import { useSegmentStore } from "../stores/segmentStore";
 import { useJobStore } from "../stores/jobStore";
+import { useSettingsStore } from "../stores/settingsStore";
 import { cn } from "../lib/utils";
+import { takeSnapshot } from "../lib/snapshot";
+import { useT } from "../i18n";
 
 function formatTime(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -39,14 +43,17 @@ export function TransportControls({
   onExport,
   onQueue,
 }: Readonly<{ onExport?: () => void; onQueue?: () => void }>) {
+  const t = useT();
   const jobs = useJobStore((s) => s.jobs);
-  const hasActiveJobs = jobs.some((j) =>
+  const hasFallbackPending = jobs.some((j) => j.status === 'gpu_fallback_pending');
+  const hasActiveJobs = hasFallbackPending || jobs.some((j) =>
     ["pending", "running"].includes(j.status),
   );
   const currentTime = usePlayerStore((s) => s.currentTime);
   const duration = usePlayerStore((s) => s.duration);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const volume = usePlayerStore((s) => s.volume);
+  const muted = usePlayerStore((s) => s.muted);
   const playbackRate = usePlayerStore((s) => s.playbackRate);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -55,6 +62,7 @@ export function TransportControls({
   const nextFrame = usePlayerStore((s) => s.nextFrame);
   const prevFrame = usePlayerStore((s) => s.prevFrame);
   const setVolume = usePlayerStore((s) => s.setVolume);
+  const toggleMute = usePlayerStore((s) => s.toggleMute);
   const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
 
   const file = useVideoStore((s) => s.file);
@@ -71,6 +79,8 @@ export function TransportControls({
   const handleO = useSegmentStore((s) => s.handleO);
   const clearDraft = useSegmentStore((s) => s.clearDraft);
   const splitAtTime = useSegmentStore((s) => s.splitAtTime);
+  const keyIn = useSettingsStore((s) => s.keyIn).toUpperCase();
+  const keyOut = useSettingsStore((s) => s.keyOut).toUpperCase();
 
   // The selected segment (edit target for I/O) — takes priority over playhead position
   const selectedSeg = segments.find((s) => s.id === selectedId) ?? null;
@@ -98,11 +108,11 @@ export function TransportControls({
         {/* Left: Volume + speed */}
         <div className="flex items-center gap-2 w-44 flex-shrink-0">
           <button
-            onClick={() => setVolume(volume > 0 ? 0 : 1)}
-            title="Mute/Unmute"
+            onClick={toggleMute}
+            title={muted ? t("transport.unmute") : t("transport.mute")}
             className="w-8 h-8 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors flex-shrink-0"
           >
-            {volume === 0 ? (
+            {muted ? (
               <VolumeX className="w-4 h-4" />
             ) : (
               <Volume2 className="w-4 h-4" />
@@ -116,12 +126,12 @@ export function TransportControls({
             value={volume}
             onChange={(e) => setVolume(Number(e.target.value))}
             className="w-20 accent-brand cursor-pointer"
-            title={`Volume: ${Math.round(volume * 100)}%`}
+            title={t("transport.volume", { n: Math.round(volume * 100) })}
           />
           <select
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            title="Playback speed"
+            title={t("transport.speed")}
             className="text-xs bg-[#26262e] border border-border rounded px-1.5 py-1 text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
           >
             <option value={0.25}>0.25×</option>
@@ -151,16 +161,16 @@ export function TransportControls({
           </div>
 
           <div className="flex items-center gap-1">
-            <NavBtn onClick={seekToStart} title="Go to start (Home)">
+            <NavBtn onClick={seekToStart} title={t("transport.toStart")}>
               <ChevronsLeft className="w-4 h-4" />
             </NavBtn>
-            <NavBtn onClick={() => prevFrame(fps)} title="Previous frame (,)">
+            <NavBtn onClick={() => prevFrame(fps)} title={t("transport.prevFrame")}>
               <ChevronLeft className="w-4 h-4" />
             </NavBtn>
 
             <button
               onClick={togglePlay}
-              title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+              title={isPlaying ? t("transport.pause") : t("transport.play")}
               className="w-11 h-11 rounded-full bg-brand hover:bg-brand-bright flex items-center justify-center transition-colors flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand mx-1"
             >
               {isPlaying ? (
@@ -170,11 +180,14 @@ export function TransportControls({
               )}
             </button>
 
-            <NavBtn onClick={() => nextFrame(fps)} title="Next frame (.)">
+            <NavBtn onClick={() => nextFrame(fps)} title={t("transport.nextFrame")}>
               <ChevronRight className="w-4 h-4" />
             </NavBtn>
-            <NavBtn onClick={seekToEnd} title="Go to end (End)">
+            <NavBtn onClick={seekToEnd} title={t("transport.toEnd")}>
               <ChevronsRight className="w-4 h-4" />
+            </NavBtn>
+            <NavBtn onClick={takeSnapshot} title={t("transport.snapshot")}>
+              <Camera className="w-4 h-4" />
             </NavBtn>
           </div>
         </div>
@@ -184,13 +197,16 @@ export function TransportControls({
           <button
             onClick={onQueue}
             disabled={!onQueue}
-            title="Export queue"
+            title={t("transport.queueTitle")}
             className="relative flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-30 bg-[#26262e] hover:bg-accent text-foreground"
           >
             <List className="w-3.5 h-3.5" />
-            Queue
+            {t("transport.queue")}
             {hasActiveJobs && (
-              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-brand" />
+              <span className={[
+                "absolute -top-1 -right-1 w-2 h-2 rounded-full",
+                hasFallbackPending ? "bg-amber-400 animate-pulse" : "bg-brand",
+              ].join(' ')} />
             )}
           </button>
 
@@ -199,13 +215,13 @@ export function TransportControls({
             disabled={segments.length === 0 || !onExport}
             title={
               segments.length === 0
-                ? "Add segments before exporting"
-                : "Export video"
+                ? t("transport.noSegments")
+                : t("transport.exportTitle")
             }
             className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-emerald-600 hover:bg-emerald-500 text-white"
           >
             <Download className="w-4 h-4" />
-            Export
+            {t("transport.export")}
           </button>
         </div>
       </div>
@@ -217,8 +233,8 @@ export function TransportControls({
           label="I"
           title={
             isEditingExisting
-              ? "Move segment start here (I)"
-              : "Mark In point (I)"
+              ? t("transport.moveStart", { key: keyIn })
+              : t("transport.markIn", { key: keyIn })
           }
           color={isEditingExisting ? "violet" : "indigo"}
           onClick={() => handleI(currentTime)}
@@ -245,10 +261,10 @@ export function TransportControls({
           label="O"
           title={
             isEditingExisting
-              ? "Move segment end here (O)"
+              ? t("transport.moveEnd", { key: keyOut })
               : isDraft
-                ? "Set Out point and create segment (O)"
-                : "Mark Out point (O)"
+                ? t("transport.setOut", { key: keyOut })
+                : t("transport.markOut", { key: keyOut })
           }
           color={isEditingExisting ? "violet" : "amber"}
           onClick={() => handleO(currentTime)}
@@ -271,20 +287,20 @@ export function TransportControls({
         {/* Context hint */}
         <span className="text-[10px] text-muted-foreground/40 italic ml-1">
           {isEditingExisting
-            ? `editing segment`
+            ? t("transport.editing")
             : isDraft
-              ? "draft — press O to confirm"
-              : "press I to start"}
+              ? t("transport.draftHint", { key: keyOut })
+              : t("transport.startHint", { key: keyIn })}
         </span>
 
         {/* Clear draft button */}
         {isDraft && (
           <button
             onClick={clearDraft}
-            title="Cancel draft"
+            title={t("transport.cancelDraft")}
             className="ml-auto text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors"
           >
-            ✕ cancel
+            {t("transport.cancel")}
           </button>
         )}
 
@@ -292,11 +308,11 @@ export function TransportControls({
         {canSplit && !isDraft && (
           <button
             onClick={() => splitAtTime(selectedSeg!.id, currentTime, fps)}
-            title="Split selected segment at playhead (X)"
+            title={t("transport.splitTitle")}
             className="ml-auto flex items-center gap-1 px-2 py-1 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
             <Scissors className="w-3 h-3" />
-            Split (X)
+            {t("transport.split")}
           </button>
         )}
       </div>

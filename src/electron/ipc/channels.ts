@@ -1,5 +1,6 @@
 export const IPC = {
   FILE_EXISTS: "file:exists",
+  FILE_TRASH: "file:trash",
   DIALOG_OPEN_FILE: "dialog:openFile",
   DIALOG_OPEN_FILES: "dialog:openFiles",
   DIALOG_OPEN_PROJECT: "dialog:openProject",
@@ -28,6 +29,7 @@ export const IPC = {
   AUTOSAVE_EXISTS: "autosave:exists",
   // ── Folder utilities (plan_v2) ────────────────────────────────────────────
   FOLDER_EXISTS: "folder:exists",
+  OUTPUT_DEFAULT_FOLDER: "output:defaultFolder",
 } as const;
 
 export type IpcChannelKey = keyof typeof IPC;

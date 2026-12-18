@@ -20,7 +20,7 @@ def _now() -> str:
 class ExportJob:
     def __init__(self, config: dict):
         self.id = str(uuid.uuid4())
-        self.status = "pending"          # pending | running | completed | failed | cancelled
+        self.status = "pending"  # pending|running|gpu_fallback_pending|completed|failed|cancelled
         self.config = config
         self.progress: float = 0.0
         self.speed: Optional[float] = None
@@ -30,6 +30,14 @@ class ExportJob:
         self.created = _now()
         self.started: Optional[str] = None
         self.finished: Optional[str] = None
+        # Used to pause the engine and wait for the user to confirm CPU fallback.
+        self._fallback_event: asyncio.Event = asyncio.Event()
+        self.fallback_confirmed: Optional[bool] = None
+
+    def resolve_fallback(self, confirmed: bool) -> None:
+        """Called by the API endpoint when the user responds to the fallback modal."""
+        self.fallback_confirmed = confirmed
+        self._fallback_event.set()
 
     def to_dict(self) -> dict:
         return {
@@ -50,22 +58,33 @@ class ExportJob:
 class JobQueue:
     def __init__(self):
         self._jobs: Dict[str, ExportJob] = {}
-        self._queue: asyncio.Queue = asyncio.Queue()
+        # Do NOT create asyncio.Queue here — module is imported before uvicorn's
+        # event loop starts. In Python 3.9, Queue binds to get_event_loop() at
+        # construction; at import time that is the default (selector) loop, not
+        # uvicorn's ProactorEventLoop on Windows, causing "Future attached to a
+        # different loop" errors on every idle wait. Created lazily instead.
+        self._queue: Optional[asyncio.Queue] = None
         self._worker_task: Optional[asyncio.Task] = None
+
+    def _ensure_queue(self) -> asyncio.Queue:
+        if self._queue is None:
+            self._queue = asyncio.Queue()
+        return self._queue
 
     def start_worker(self):
         if self._worker_task is None or self._worker_task.done():
             self._worker_task = asyncio.create_task(self._worker())
 
     async def _worker(self):
+        q = self._ensure_queue()
         while True:
-            job_id = await self._queue.get()
+            job_id = await q.get()
             job = self._jobs.get(job_id)
             if job is None or job.status == "cancelled":
-                self._queue.task_done()
+                q.task_done()
                 continue
             await self._run_job(job)
-            self._queue.task_done()
+            q.task_done()
 
     async def _run_job(self, job: ExportJob):
         job.status = "running"
@@ -91,7 +110,7 @@ class JobQueue:
     def add(self, config: dict) -> ExportJob:
         job = ExportJob(config)
         self._jobs[job.id] = job
-        self._queue.put_nowait(job.id)
+        self._ensure_queue().put_nowait(job.id)
         self.start_worker()
         return job
 

@@ -3,6 +3,7 @@ import { ChevronRight, Copy, Trash2, GripVertical, Undo2, Redo2, Scissors, X } f
 import { useSegmentStore } from '../stores/segmentStore'
 import { usePlayerStore } from '../stores/playerStore'
 import { useVideoStore } from '../stores/videoStore'
+import { useT } from '../i18n'
 import type { Segment } from '@shared/types'
 
 function fmtTime(s: number): string {
@@ -43,19 +44,20 @@ function SegmentRow({
   onDragStart, onDragOver, onDrop, onDragEnd,
   onNameCommit,
 }: RowProps) {
+  const t = useT()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
   function startEdit() {
-    setDraft(segment.name ?? `Segment ${index + 1}`)
+    setDraft(segment.name ?? t('segments.defaultName', { n: index + 1 }))
     setEditing(true)
     setTimeout(() => inputRef.current?.select(), 0)
   }
 
   function commitEdit() {
     setEditing(false)
-    const name = draft.trim() || segment.name || `Segment ${index + 1}`
+    const name = draft.trim() || segment.name || t('segments.defaultName', { n: index + 1 })
     onNameCommit(name)
   }
 
@@ -113,7 +115,7 @@ function SegmentRow({
             className="flex-1 min-w-0 text-xs text-foreground truncate"
             onDoubleClick={(e) => { e.stopPropagation(); startEdit() }}
           >
-            {segment.name || `Segment ${index + 1}`}
+            {segment.name || t('segments.defaultName', { n: index + 1 })}
           </span>
         )}
 
@@ -122,13 +124,13 @@ function SegmentRow({
           'flex items-center gap-0.5 flex-shrink-0 transition-opacity',
           isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
         ].join(' ')}>
-          <ActionBtn title="Go to start" onClick={(e) => { e.stopPropagation(); onGoTo() }}>
+          <ActionBtn title={t('segments.goTo')} onClick={(e) => { e.stopPropagation(); onGoTo() }}>
             <ChevronRight className="w-3 h-3" />
           </ActionBtn>
-          <ActionBtn title="Duplicate" onClick={(e) => { e.stopPropagation(); onDuplicate() }}>
+          <ActionBtn title={t('segments.duplicate')} onClick={(e) => { e.stopPropagation(); onDuplicate() }}>
             <Copy className="w-3 h-3" />
           </ActionBtn>
-          <ActionBtn title="Delete" onClick={(e) => { e.stopPropagation(); onRemove() }} danger>
+          <ActionBtn title={t('segments.delete')} onClick={(e) => { e.stopPropagation(); onRemove() }} danger>
             <Trash2 className="w-3 h-3" />
           </ActionBtn>
         </div>
@@ -181,6 +183,7 @@ function ActionBtn({
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
+  const t = useT()
   const segments         = useSegmentStore((s) => s.segments)
   const selectedId       = useSegmentStore((s) => s.selectedId)
   const canUndo          = useSegmentStore((s) => s._past.length > 0)
@@ -212,7 +215,7 @@ export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
       <div className="flex items-center justify-between px-3 py-2 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            Segments
+            {t('segments.title')}
           </span>
           <span className="text-xs text-muted-foreground tabular-nums">{segments.length}</span>
         </div>
@@ -222,7 +225,7 @@ export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
           <button
             onClick={undo}
             disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
+            title={t('segments.undo')}
             className="w-6 h-6 rounded flex items-center justify-center text-muted-foreground disabled:opacity-25 hover:bg-accent hover:text-foreground transition-colors"
           >
             <Undo2 className="w-3 h-3" />
@@ -230,7 +233,7 @@ export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
           <button
             onClick={redo}
             disabled={!canRedo}
-            title="Redo (Ctrl+Y)"
+            title={t('segments.redo')}
             className="w-6 h-6 rounded flex items-center justify-center text-muted-foreground disabled:opacity-25 hover:bg-accent hover:text-foreground transition-colors"
           >
             <Redo2 className="w-3 h-3" />
@@ -240,7 +243,7 @@ export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
           {canSplit && (
             <button
               onClick={() => splitAtTime(selectedId!, currentTime, fps)}
-              title="Split at playhead (X)"
+              title={t('segments.split')}
               className="w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
             >
               <Scissors className="w-3 h-3" />
@@ -251,7 +254,7 @@ export function SegmentTable({ onClose }: Readonly<{ onClose?: () => void }>) {
           {onClose && (
             <button
               onClick={onClose}
-              title="Hide segments panel"
+              title={t('header.hideSegments')}
               className="w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-colors ml-1"
             >
               <X className="w-3 h-3" />

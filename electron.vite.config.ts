@@ -30,6 +30,9 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src/frontend'),
+    define: {
+      __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+    },
     build: {
       rollupOptions: {
         input: {

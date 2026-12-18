@@ -25,7 +25,8 @@ async def get_stats():
     """Return current CPU, RAM usage."""
     mem = psutil.virtual_memory()
     return {
-        "cpu_percent": psutil.cpu_percent(interval=0.1),
+        # interval=None: non-blocking (delta since last call). interval=0.1 froze the event loop on every poll.
+        "cpu_percent": psutil.cpu_percent(interval=None),
         "ram_used": mem.used,
         "ram_total": mem.total,
         "ram_percent": mem.percent,

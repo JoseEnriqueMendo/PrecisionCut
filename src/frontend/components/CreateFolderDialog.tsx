@@ -8,6 +8,7 @@
  */
 import { AnimatePresence, motion } from 'framer-motion'
 import { FolderPlus, X } from 'lucide-react'
+import { useT } from '../i18n'
 
 interface Props {
   /** The folder path that does not exist. */
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export function CreateFolderDialog({ folderPath, onConfirm, onCancel }: Readonly<Props>) {
+  const t = useT()
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -34,12 +36,12 @@ export function CreateFolderDialog({ folderPath, onConfirm, onCancel }: Readonly
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
             <div className="flex items-center gap-2">
               <FolderPlus className="w-4 h-4 text-brand" />
-              <h2 className="text-sm font-semibold text-foreground">Create Project Folder?</h2>
+              <h2 className="text-sm font-semibold text-foreground">{t('createFolder.title')}</h2>
             </div>
             <button
               type="button"
               onClick={onCancel}
-              aria-label="Dismiss"
+              aria-label={t('common.dismiss')}
               className="w-7 h-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
             >
               <X className="w-4 h-4" />
@@ -49,17 +51,16 @@ export function CreateFolderDialog({ folderPath, onConfirm, onCancel }: Readonly
           {/* Body */}
           <div className="px-5 py-4 space-y-3">
             <p className="text-xs text-muted-foreground leading-relaxed">
-              The configured project storage folder does not exist on disk.
-              Would you like to create it automatically?
+              {t('createFolder.body')}
             </p>
             <div className="bg-[#111115] border border-border rounded-lg px-3 py-2.5">
-              <p className="text-[10px] text-muted-foreground mb-0.5">Path</p>
+              <p className="text-[10px] text-muted-foreground mb-0.5">{t('createFolder.path')}</p>
               <p className="text-[11px] font-mono text-foreground break-all leading-relaxed">
                 {folderPath}
               </p>
             </div>
             <p className="text-[10px] text-muted-foreground">
-              If you cancel, the default storage location will be used instead.
+              {t('createFolder.cancelHint')}
             </p>
           </div>
 
@@ -70,14 +71,14 @@ export function CreateFolderDialog({ folderPath, onConfirm, onCancel }: Readonly
               onClick={onCancel}
               className="px-4 py-1.5 rounded-lg text-xs border border-border text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="button"
               onClick={onConfirm}
               className="px-4 py-1.5 rounded-lg text-xs bg-brand text-white hover:bg-brand-bright transition-colors"
             >
-              Create Folder
+              {t('createFolder.create')}
             </button>
           </div>
         </motion.div>

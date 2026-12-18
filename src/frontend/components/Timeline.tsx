@@ -6,6 +6,8 @@ import { MIN_ZOOM, MAX_ZOOM, useTimelineStore } from "../stores/timelineStore";
 import { useSegmentStore } from "../stores/segmentStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { cn } from "../lib/utils";
+import { getApiBase } from "../services/api";
+import { useT } from "../i18n";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -98,6 +100,7 @@ function drawRuler(
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function Timeline() {
+  const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLCanvasElement>(null);
   const [cw, setCw] = useState(0);
@@ -122,11 +125,17 @@ export function Timeline() {
 
   const showWaveform = useSettingsStore((s) => s.showWaveform);
   const setShowWaveform = useSettingsStore((s) => s.setShowWaveform);
+  const autoFitTimeline = useSettingsStore((s) => s.autoFitTimeline);
+  const keyIn = useSettingsStore((s) => s.keyIn);
+  const keyOut = useSettingsStore((s) => s.keyOut);
 
   const segments = useSegmentStore((s) => s.segments);
   const selectedId = useSegmentStore((s) => s.selectedId);
   const inPoint = useSegmentStore((s) => s.inPoint);
   const selectSegment = useSegmentStore((s) => s.selectSegment);
+  const clearDraft = useSegmentStore((s) => s.clearDraft);
+  const handleI = useSegmentStore((s) => s.handleI);
+  const handleO = useSegmentStore((s) => s.handleO);
 
   // ── Measure container ───────────────────────────────────────────────────────
 
@@ -141,10 +150,10 @@ export function Timeline() {
 
   // ── Auto-fit: on new file load, or on resize while in fit mode ─────────────
 
-  // Reset fit mode whenever a new file is opened so we always start fitted
+  // Reset fit mode whenever a new file is opened, unless the user disabled auto-fit
   useEffect(() => {
-    setFitMode(true);
-  }, [file?.path, setFitMode]);
+    setFitMode(autoFitTimeline);
+  }, [file?.path, autoFitTimeline, setFitMode]);
 
   // Re-fit whenever the container width changes (resize) OR duration first
   // becomes available, as long as fit mode is active.
@@ -291,7 +300,7 @@ export function Timeline() {
   const totalPx = duration * zoomLevel;
   const scrollPx = scrollOffset * zoomLevel;
   const waveformSrc = waveformPath
-    ? "file:///" + waveformPath.replace(/\\/g, "/")
+    ? `${getApiBase()}/video/waveform/image?path=${encodeURIComponent(waveformPath)}`
     : null;
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -380,6 +389,7 @@ export function Timeline() {
                   }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    clearDraft();
                     selectSegment(seg.id);
                     seekTo(getTime(e));
                     isDragging.current = true;
@@ -409,7 +419,7 @@ export function Timeline() {
           ) : (
             <div className="absolute inset-0 flex items-center justify-center">
               <span className="text-[11px] text-muted-foreground">
-                {isLoadingWaveform ? "Generating waveform…" : "No audio track"}
+                {isLoadingWaveform ? t("timeline.generatingWaveform") : t("timeline.noAudio")}
               </span>
             </div>
           )}
@@ -449,10 +459,28 @@ export function Timeline() {
       )}
 
       {/* ── Zoom controls ────────────────────────────────────────────────────── */}
-      <div className="absolute bottom-1.5 right-2 flex items-center gap-1 z-30">
+      <div
+        className="absolute bottom-1.5 right-2 flex items-center gap-1 z-30"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <button
+          onClick={() => handleI(currentTime)}
+          title={t("timeline.markIn", { key: keyIn.toUpperCase() })}
+          className="w-6 h-6 rounded border border-indigo-500/50 text-indigo-400 hover:bg-indigo-500/10 flex items-center justify-center text-[10px] font-bold transition-colors"
+        >
+          I
+        </button>
+        <button
+          onClick={() => handleO(currentTime)}
+          title={t("timeline.markOut", { key: keyOut.toUpperCase() })}
+          className="w-6 h-6 rounded border border-amber-500/50 text-amber-400 hover:bg-amber-500/10 flex items-center justify-center text-[10px] font-bold transition-colors"
+        >
+          O
+        </button>
+        <div className="w-px h-4 bg-border mx-0.5" />
         <button
           onClick={() => setShowWaveform(!showWaveform)}
-          title={showWaveform ? "Hide waveform" : "Show waveform"}
+          title={showWaveform ? t("timeline.hideWaveform") : t("timeline.showWaveform")}
           className={cn(
             "w-6 h-6 rounded flex items-center justify-center transition-colors",
             showWaveform
@@ -466,7 +494,7 @@ export function Timeline() {
         <button
           onClick={() => zoomBy(0.7)}
           className="w-6 h-6 rounded bg-[#26262e] hover:bg-accent text-muted-foreground flex items-center justify-center transition-colors"
-          title="Zoom out"
+          title={t("timeline.zoomOut")}
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
@@ -478,13 +506,13 @@ export function Timeline() {
         <button
           onClick={() => zoomBy(1.4)}
           className="w-6 h-6 rounded bg-[#26262e] hover:bg-accent text-muted-foreground flex items-center justify-center transition-colors"
-          title="Zoom in"
+          title={t("timeline.zoomIn")}
         >
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
         <button
           onClick={() => fitToWindow(duration, cw)}
-          title={isFitMode ? "Fit to window (active)" : "Fit to window"}
+          title={isFitMode ? t("timeline.fitActive") : t("timeline.fit")}
           className={cn(
             "w-6 h-6 rounded flex items-center justify-center transition-colors",
             isFitMode

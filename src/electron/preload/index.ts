@@ -10,6 +10,8 @@ const electronAPI = {
   // File system
   fileExists: (filePath: string) =>
     ipcRenderer.invoke(IPC.FILE_EXISTS, filePath),
+  trashFile: (filePath: string) =>
+    ipcRenderer.invoke(IPC.FILE_TRASH, filePath),
 
   // Dialogs
   openVideoFile: () => ipcRenderer.invoke(IPC.DIALOG_OPEN_FILE),
@@ -64,6 +66,8 @@ const electronAPI = {
   // ── Folder utilities (plan_v2) ──────────────────────────────────────────────
   folderExists: (folderPath: string): Promise<boolean> =>
     ipcRenderer.invoke(IPC.FOLDER_EXISTS, folderPath),
+  getDefaultFolder: (kind: "cut" | "merge" | "snapshot"): Promise<string> =>
+    ipcRenderer.invoke(IPC.OUTPUT_DEFAULT_FOLDER, kind),
 };
 
 contextBridge.exposeInMainWorld("electron", electronAPI);

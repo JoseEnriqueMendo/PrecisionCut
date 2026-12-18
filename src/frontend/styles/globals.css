@@ -24,6 +24,14 @@
     --input: 240 5% 16%;
     --ring: 239 84% 67%;
     --radius: 0.5rem;
+    /* Native widgets (select dropdown lists, scrollbars) render dark too */
+    color-scheme: dark;
+  }
+
+  /* Dropdown items inherit light text — give them a dark background so they stay readable */
+  option {
+    background-color: #1a1a22;
+    color: hsl(var(--foreground));
   }
 
   * {

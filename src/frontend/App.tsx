@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
+import { useT } from "./i18n";
 import { useVideoStore } from "./stores/videoStore";
 import { useProjectStore } from "./stores/projectStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useToastStore } from "./stores/toastStore";
 import { useProject } from "./hooks/useProject";
 import { useWindowTitle } from "./hooks/useWindowTitle";
+import { useInitializeApp } from "./hooks/useInitializeApp";
 import { MainLayout } from "./layouts/MainLayout";
 import { WelcomePage } from "./pages/Welcome";
 import { MergePage } from "./pages/MergePage";
@@ -22,6 +24,7 @@ export default function App() {
     (s) => s.setProjectStorageFolder,
   );
   const showToast = useToastStore((s) => s.showToast);
+  const t = useT();
 
   /** Path that triggered the CreateFolderDialog (null = dialog is hidden). */
   const [createFolderPath, setCreateFolderPath] = useState<string | null>(null);
@@ -30,6 +33,7 @@ export default function App() {
 
   const { loadProject, loadProjectFromPath, applyProject } = useProject();
   useWindowTitle();
+  useInitializeApp();
 
   // ── plan_v2 §1: startup folder existence check ──────────────────────────────
   // Read from getState() so the empty deps array is intentionally correct —
@@ -49,9 +53,9 @@ export default function App() {
     const electron = window.electron;
     if (!electron || !createFolderPath) return;
     await electron.createFolder(createFolderPath);
-    showToast("Project folder created successfully", "success");
+    showToast(t("app.folderCreated"), "success");
     setCreateFolderPath(null);
-  }, [createFolderPath, showToast]);
+  }, [createFolderPath, showToast, t]);
 
   const handleCreateFolderCancel = useCallback(() => {
     // Reset the stored path so auto-save falls back to the default location

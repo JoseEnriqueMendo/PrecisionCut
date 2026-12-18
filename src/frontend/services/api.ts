@@ -96,6 +96,13 @@ export const api = {
       signal,
     ),
 
+  snapshot: (path: string, time: number, outputPath: string, signal?: AbortSignal) =>
+    post<{ success: boolean; output_path: string }>(
+      "/video/snapshot",
+      { path, time, output_path: outputPath },
+      signal,
+    ),
+
   generateProxy: (
     path: string,
     resolution = "1280x720",
@@ -162,7 +169,7 @@ export const api = {
       }>;
     },
     signal?: AbortSignal,
-  ) => post<{ command: string }>("/export/preview", config, signal),
+  ) => post<{ command: string; phase1_command: string; phase2_command: string }>("/export/preview", config, signal),
 
   getJob: (jobId: string, signal?: AbortSignal) =>
     request<ExportJob>(`/export/${jobId}`, {}, signal),
@@ -179,6 +186,13 @@ export const api = {
 
   clearCompleted: (signal?: AbortSignal) =>
     post<{ cleared: boolean }>("/export/clear", {}, signal),
+
+  confirmFallback: (jobId: string, confirmed: boolean, signal?: AbortSignal) =>
+    post<{ confirmed: boolean }>(
+      `/export/${jobId}/confirm-fallback?confirmed=${confirmed}`,
+      {},
+      signal,
+    ),
 
   // ─── Merge ────────────────────────────────────────────────────────────────
 

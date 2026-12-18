@@ -2,6 +2,7 @@
 
 import os
 import logging
+import tempfile
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -9,9 +10,22 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api import video, system, export, jobs, merge
 
+# Dev:  PRECISIONCUT_LOG_DIR = project root  (set by electron main)
+# Prod: PRECISIONCUT_LOG_DIR = %AppData%\PrecisionCut Studio\  (always writable)
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_log_dir = os.environ.get("PRECISIONCUT_LOG_DIR") or os.path.join(_BACKEND_DIR, "..", "..")
+LOG_FILE = os.path.join(_log_dir, "precisioncut_debug.log")
+
+_file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8", mode="w")
+_file_handler.setLevel(logging.DEBUG)
+_file_handler.setFormatter(logging.Formatter(
+    "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+))
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[logging.StreamHandler(), _file_handler],
 )
 logger = logging.getLogger("precisioncut")
 
@@ -55,7 +69,7 @@ async def health():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
-        "main:app",
+        app,  # object, not "main:app" — the import string breaks inside the PyInstaller bundle
         host="127.0.0.1",
         port=BACKEND_PORT,
         reload=False,

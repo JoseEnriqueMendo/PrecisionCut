@@ -1,4 +1,5 @@
 import { useVideoStore } from '../stores/videoStore'
+import { useT } from '../i18n'
 
 function formatDuration(secs: number): string {
   const h = Math.floor(secs / 3600)
@@ -15,6 +16,7 @@ function formatSize(bytes: number): string {
 
 export function VideoInfoPanel() {
   const file = useVideoStore((s) => s.file)
+  const t = useT()
 
   if (!file) return null
 
@@ -26,7 +28,7 @@ export function VideoInfoPanel() {
         {/* File name */}
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">
-            File
+            {t('info.file')}
           </p>
           <p className="text-xs font-medium text-foreground break-all leading-relaxed" title={file.path}>
             {file.name}
@@ -37,24 +39,24 @@ export function VideoInfoPanel() {
         {meta && (
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">
-              Properties
+              {t('info.properties')}
             </p>
             <dl className="space-y-1">
-              <InfoRow label="Codec"      value={meta.video_codec.toUpperCase()} />
-              <InfoRow label="Resolution" value={`${meta.width}×${meta.height}`} />
+              <InfoRow label={t('info.codec')} value={meta.video_codec.toUpperCase()} />
+              <InfoRow label={t('info.resolution')} value={`${meta.width}×${meta.height}`} />
               <InfoRow label="FPS"        value={`${meta.fps.toFixed(3)}`} />
-              <InfoRow label="Duration"   value={formatDuration(meta.duration)} />
-              <InfoRow label="Size"       value={formatSize(meta.size)} />
-              <InfoRow label="Bitrate"    value={`${(meta.bit_rate / 1e6).toFixed(1)} Mb/s`} />
+              <InfoRow label={t('info.duration')} value={formatDuration(meta.duration)} />
+              <InfoRow label={t('info.size')} value={formatSize(meta.size)} />
+              <InfoRow label={t('info.bitrate')} value={`${(meta.bit_rate / 1e6).toFixed(1)} Mb/s`} />
               {meta.audio_codec && (
-                <InfoRow label="Audio" value={meta.audio_codec.toUpperCase()} />
+                <InfoRow label={t('info.audio')} value={meta.audio_codec.toUpperCase()} />
               )}
             </dl>
           </div>
         )}
 
         {!meta && (
-          <p className="text-[11px] text-muted-foreground">Loading metadata…</p>
+          <p className="text-[11px] text-muted-foreground">{t('info.loading')}</p>
         )}
       </div>
     </div>

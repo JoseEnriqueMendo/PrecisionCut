@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 
 def _seg_time(value: float) -> str:
@@ -13,6 +13,7 @@ def _seg_time(value: float) -> str:
 def build_filter_complex(
     segments: list[dict[str, Any]],
     audio_stream_count: int = 1,
+    force_pix_fmt: Optional[str] = None,
 ) -> tuple[str, list[str]]:
     """
     Build filter_complex + map args for trim/atrim + concat export.
@@ -33,12 +34,13 @@ def build_filter_complex(
     parts: list[str] = []
     v_tags: list[str] = []
 
+    fmt_filter = f",format={force_pix_fmt}" if force_pix_fmt else ""
     for i, seg in enumerate(segments):
         start = _seg_time(float(seg["start"]))
         end = _seg_time(float(seg["end"]))
         v_tag = f"v{i}"
         parts.append(
-            f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS[{v_tag}]"
+            f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS{fmt_filter}[{v_tag}]"
         )
         v_tags.append(f"[{v_tag}]")
 

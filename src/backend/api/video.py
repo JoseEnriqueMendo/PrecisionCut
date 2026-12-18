@@ -4,12 +4,13 @@ import asyncio
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import shutil
 import tempfile
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -51,6 +52,40 @@ async def probe_video(req: ProbeRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ── Snapshot ──────────────────────────────────────────────────────────────────
+
+class SnapshotRequest(BaseModel):
+    path: str
+    time: float
+    output_path: str
+
+
+@router.post("/snapshot")
+async def snapshot(req: SnapshotRequest):
+    """Save one full-resolution frame of the original video (not the proxy) as PNG/JPG."""
+    if not os.path.isfile(req.path):
+        raise HTTPException(status_code=404, detail=f"File not found: {req.path}")
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise HTTPException(status_code=500, detail="ffmpeg not found in PATH")
+
+    os.makedirs(os.path.dirname(os.path.abspath(req.output_path)), exist_ok=True)
+
+    # -ss before -i is frame-accurate in modern ffmpeg (decodes up to the exact frame)
+    cmd = [ffmpeg_bin, "-y", "-v", "error", "-ss", f"{max(0.0, req.time):.6f}", "-i", req.path, "-frames:v", "1"]
+    if req.output_path.lower().endswith((".jpg", ".jpeg")):
+        cmd += ["-q:v", "2"]
+    cmd.append(req.output_path)
+
+    proc = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0 or not os.path.isfile(req.output_path):
+        err = stderr.decode(errors="replace").strip() or "ffmpeg failed"
+        logger.error("Snapshot failed: %s", err)
+        raise HTTPException(status_code=500, detail=err)
+    return {"success": True, "output_path": req.output_path}
+
+
 # ── Proxy ─────────────────────────────────────────────────────────────────────
 
 def _proxy_hash(path: str) -> str:
@@ -67,22 +102,28 @@ async def start_proxy(req: ProxyRequest):
     Start async proxy generation. Returns immediately with task_id.
     Use GET /video/proxy/{task_id}/progress for SSE updates.
     """
+    logger.info("[proxy] Request for: %s", req.path)
     if not os.path.isfile(req.path):
+        logger.error("[proxy] File not found: %s", req.path)
         raise HTTPException(status_code=404, detail=f"File not found: {req.path}")
 
     task_id = _proxy_hash(req.path)
     proxy_path = _proxy_path_for(req.path)
+    logger.info("[proxy] task_id=%s  proxy_path=%s", task_id, proxy_path)
 
     # Already exists → return immediately
     if os.path.isfile(proxy_path):
+        logger.info("[proxy] Cache hit — returning existing proxy")
         _proxy_tasks[task_id] = {"status": "completed", "progress": 100.0, "proxy_path": proxy_path, "error": None}
         return {"task_id": task_id, "cached": True, "proxy_path": proxy_path}
 
     # Already running
     if task_id in _proxy_tasks and _proxy_tasks[task_id]["status"] == "running":
+        logger.info("[proxy] Already running, returning task_id")
         return {"task_id": task_id, "cached": False, "proxy_path": None}
 
     # Start background task (store reference to prevent GC)
+    logger.info("[proxy] Starting new proxy task")
     _proxy_tasks[task_id] = {"status": "running", "progress": 0.0, "proxy_path": proxy_path, "error": None}
     task = asyncio.create_task(_generate_proxy(task_id, req.path, proxy_path, req.resolution))
     _proxy_tasks[task_id]["_task"] = task  # keep reference alive
@@ -92,48 +133,73 @@ async def start_proxy(req: ProxyRequest):
 
 async def _generate_proxy(task_id: str, source: str, proxy_path: str, resolution: str):
     """Background task: run FFmpeg to generate the proxy, tracking progress."""
+    logger.info("[proxy:%s] Starting generation", task_id)
+    logger.info("[proxy:%s] Source: %s", task_id, source)
+    logger.info("[proxy:%s] Output: %s", task_id, proxy_path)
+
     ffmpeg_bin = shutil.which("ffmpeg")
+    logger.info("[proxy:%s] ffmpeg binary: %s", task_id, ffmpeg_bin or "NOT FOUND")
     if not ffmpeg_bin:
-        _proxy_tasks[task_id] = {**_proxy_tasks[task_id], "status": "failed", "error": "ffmpeg not found"}
+        err = "ffmpeg not found in PATH"
+        _proxy_tasks[task_id].update({"status": "failed", "error": err})
+        logger.error("[proxy:%s] %s", task_id, err)
         return
 
-    # Get total duration for progress calculation
     total_duration = 0.0
     try:
         from ffmpeg.probe import extract_metadata
         meta = extract_metadata(source)
         total_duration = meta.get("duration", 0.0)
-    except Exception:
-        pass
+        logger.info("[proxy:%s] Duration: %.2fs", task_id, total_duration)
+    except Exception as exc:
+        logger.warning("[proxy:%s] Could not probe duration: %s", task_id, exc)
 
     width, height = resolution.split("x")
-    # Limit threads to avoid saturating the CPU — proxy is for preview only.
-    max_threads = max(1, min(2, os.cpu_count() or 2))
+    enc_threads = str(os.cpu_count() or 4)
     cmd = [
         ffmpeg_bin, "-y",
-        "-threads", str(max_threads),
         "-i", source,
-        "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease",
+        # format=yuv420p in the filter chain ensures 8-bit 4:2:0 before the encoder sees it
+        "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,format=yuv420p",
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+        "-profile:v", "main", "-level", "4.0",
+        # Force SDR BT.709 color-space metadata. HDR sources (BT.2020/PQ) carry that
+        # metadata into the H.264 stream and Chromium rejects it ("Unsupported pixel
+        # format: -1"), silently preventing playback.
+        "-colorspace", "bt709",
+        "-color_primaries", "bt709",
+        "-color_trc", "bt709",
+        "-color_range", "tv",
         "-c:a", "aac", "-b:a", "96k",
-        "-threads", str(max_threads),
+        "-threads", enc_threads,
         "-movflags", "+faststart",
         "-progress", "pipe:2", "-nostats",
         proxy_path,
     ]
+    logger.info("[proxy:%s] CMD: %s", task_id, " ".join(cmd))
 
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except Exception as exc:
+        err = f"Failed to spawn FFmpeg: {exc}"
+        _proxy_tasks[task_id].update({"status": "failed", "error": err})
+        logger.error("[proxy:%s] %s", task_id, err)
+        return
 
+    logger.info("[proxy:%s] FFmpeg PID: %s", task_id, proc.pid)
     progress_buf: dict = {}
+    last_log_pct = -1.0
 
     async def read_stderr():
+        nonlocal last_log_pct
         assert proc.stderr is not None
         async for raw in proc.stderr:
             line = raw.decode("utf-8", errors="replace").strip()
+            logger.debug("[proxy:%s] stderr: %s", task_id, line)
             if "=" in line:
                 k, _, v = line.partition("=")
                 progress_buf[k.strip()] = v.strip()
@@ -142,18 +208,24 @@ async def _generate_proxy(task_id: str, source: str, proxy_path: str, resolution
                 if ct is not None and total_duration > 0:
                     pct = estimate_progress(ct, total_duration)
                     _proxy_tasks[task_id]["progress"] = pct
+                    if pct - last_log_pct >= 5.0:
+                        logger.info("[proxy:%s] Progress: %.1f%%", task_id, pct)
+                        last_log_pct = pct
 
     try:
         await asyncio.gather(read_stderr())
         code = await proc.wait()
+        logger.info("[proxy:%s] FFmpeg exit code: %d", task_id, code)
         if code == 0:
             _proxy_tasks[task_id].update({"status": "completed", "progress": 100.0})
-            logger.info("Proxy completed: %s", proxy_path)
+            logger.info("[proxy:%s] Proxy completed: %s", task_id, proxy_path)
         else:
-            _proxy_tasks[task_id].update({"status": "failed", "error": f"FFmpeg exit code {code}"})
+            err = f"FFmpeg exit code {code}"
+            _proxy_tasks[task_id].update({"status": "failed", "error": err})
+            logger.error("[proxy:%s] %s", task_id, err)
     except Exception as exc:
         _proxy_tasks[task_id].update({"status": "failed", "error": str(exc)})
-        logger.exception("Proxy task %s failed", task_id)
+        logger.exception("[proxy:%s] Unexpected error", task_id)
 
 
 @router.get("/proxy/{task_id}/progress")
@@ -165,7 +237,9 @@ async def proxy_progress_sse(task_id: str):
             if state is None:
                 yield f"data: {json.dumps({'error': 'task not found'})}\n\n"
                 return
-            yield f"data: {json.dumps(state)}\n\n"
+            # Exclude internal keys (asyncio.Task) that are not JSON-serializable
+            safe = {k: v for k, v in state.items() if k != "_task"}
+            yield f"data: {json.dumps(safe)}\n\n"
             if state["status"] in ("completed", "failed"):
                 return
             await asyncio.sleep(0.5)
@@ -187,6 +261,81 @@ async def proxy_status(path: str):
         "task_status": task.get("status"),
         "task_progress": task.get("progress", 0.0),
     }
+
+
+# ── Stream ────────────────────────────────────────────────────────────────────
+
+@router.get("/stream")
+async def stream_video(path: str, request: Request):
+    """Stream a local video file via HTTP with Range support for in-browser seeking."""
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail=f"File not found: {path}")
+
+    file_size = os.path.getsize(path)
+    content_type, _ = mimetypes.guess_type(path)
+    if not content_type or not content_type.startswith("video/"):
+        content_type = "video/mp4"
+
+    range_header = request.headers.get("range")
+
+    if range_header:
+        try:
+            raw = range_header.strip().replace("bytes=", "")
+            parts = raw.split("-")
+            start = int(parts[0]) if parts[0] else 0
+            end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+        except (ValueError, IndexError):
+            raise HTTPException(status_code=416, detail="Invalid Range header")
+
+        if start >= file_size or start > end:
+            raise HTTPException(
+                status_code=416,
+                detail="Range not satisfiable",
+                headers={"Content-Range": f"bytes */{file_size}"},
+            )
+
+        end = min(end, file_size - 1)
+        content_length = end - start + 1
+
+        def _iter_range():
+            with open(path, "rb") as f:
+                f.seek(start)
+                remaining = content_length
+                while remaining > 0:
+                    data = f.read(min(65536, remaining))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(
+            _iter_range(),
+            status_code=206,
+            media_type=content_type,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(content_length),
+            },
+        )
+
+    def _iter_full():
+        with open(path, "rb") as f:
+            while True:
+                data = f.read(65536)
+                if not data:
+                    break
+                yield data
+
+    return StreamingResponse(
+        _iter_full(),
+        status_code=200,
+        media_type=content_type,
+        headers={
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(file_size),
+        },
+    )
 
 
 # ── Waveform ──────────────────────────────────────────────────────────────────
@@ -256,6 +405,16 @@ async def generate_waveform(req: WaveformRequest):
     except Exception as exc:
         logger.exception("Waveform generation failed for %s", req.path)
         return {"waveform_path": None, "cached": False, "has_audio": False, "error": str(exc)}
+
+
+# ── Waveform image serve ──────────────────────────────────────────────────────
+
+@router.get("/waveform/image")
+async def serve_waveform_image(path: str):
+    """Serve a pre-generated waveform PNG via HTTP (avoids file:// cross-origin issues)."""
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Waveform not found")
+    return FileResponse(path, media_type="image/png")
 
 
 # ── Thumbnails ────────────────────────────────────────────────────────────────

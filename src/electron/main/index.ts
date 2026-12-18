@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu } from 'electron'
 import { join } from 'node:path'
-import { spawn, ChildProcess } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { spawn, spawnSync, ChildProcess } from 'node:child_process'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } from 'node:fs'
 import { registerIpcHandlers } from '../ipc/handlers'
 
 let mainWindow: BrowserWindow | null = null
@@ -9,6 +9,28 @@ let backendProcess: ChildProcess | null = null
 
 const BACKEND_PORT = 8765
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+
+// ── Debug log file ─────────────────────────────────────────────────────────────
+// Dev:  project root (out/main/ → ../../)
+// Prod: %AppData%\PrecisionCut Studio\ (reliable) + dist/win-unpacked/ (visible in project)
+function getLogDir(): string {
+  if (isDev) return join(__dirname, '..', '..')
+  try { return app.getPath('userData') } catch { return join(__dirname, '..', '..') }
+}
+function getExeDir(): string | null {
+  if (isDev) return null
+  try { return join(app.getPath('exe'), '..') } catch { return null }
+}
+function elog(msg: string): void {
+  const line = `${new Date().toISOString()} [electron] ${msg}\n`
+  process.stdout.write(line)
+  try { appendFileSync(join(getLogDir(), 'precisioncut_electron.log'), line) } catch { /* ignore */ }
+  // Also write next to the exe so logs are easy to find in the project during debugging.
+  const exeDir = getExeDir()
+  if (exeDir) {
+    try { appendFileSync(join(exeDir, 'precisioncut_electron.log'), line) } catch { /* ignore */ }
+  }
+}
 
 // ── Window state persistence ───────────────────────────────────────────────────
 
@@ -50,37 +72,73 @@ function saveWindowState(win: BrowserWindow): void {
 
 // ── Backend ────────────────────────────────────────────────────────────────────
 
+function findPythonExe(): string {
+  if (process.platform !== 'win32') return 'python3'
+
+  const candidates = ['python', 'python3', 'py']
+  for (const candidate of candidates) {
+    try {
+      const r = spawnSync(candidate, ['--version'], { timeout: 2000 })
+      if (r.status === 0 || (r.stderr?.toString() ?? '').startsWith('Python')) return candidate
+    } catch { /* not in PATH */ }
+  }
+
+  const localApp = process.env.LOCALAPPDATA ?? ''
+  for (const ver of ['Python313', 'Python312', 'Python311', 'Python310', 'Python39', 'Python38']) {
+    const p = join(localApp, 'Programs', 'Python', ver, 'python.exe')
+    if (existsSync(p)) return p
+  }
+
+  return 'python'
+}
+
 function startBackend(): void {
-  const pythonExe = process.platform === 'win32' ? 'python' : 'python3'
+  const backendDir = isDev ? join(__dirname, '../../src/backend') : join(process.resourcesPath, 'backend')
+  // Packaged build ships a PyInstaller exe; dev (or an old build) runs main.py with system Python.
+  const bundledExe = join(backendDir, 'precisioncut-backend.exe')
+  const useBundled = !isDev && existsSync(bundledExe)
+  const command = useBundled ? bundledExe : findPythonExe()
+  const args = useBundled ? [] : [join(backendDir, 'main.py')]
 
-  const backendPath = isDev
-    ? join(__dirname, '../../src/backend/main.py')
-    : join(process.resourcesPath, 'backend/main.py')
+  elog(`Starting backend: ${command} ${args.join(' ')}`)
 
-  console.log('[main] Starting backend:', backendPath)
-
-  const childEnv = { ...process.env, PRECISIONCUT_PORT: String(BACKEND_PORT) }
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    PRECISIONCUT_PORT: String(BACKEND_PORT),
+    // In prod, prefer the exe directory so Python logs appear next to the exe
+    // (visible in the project during debugging). Falls back to userData via getLogDir().
+    PRECISIONCUT_LOG_DIR: getExeDir() ?? getLogDir(),
+  }
   delete childEnv.ELECTRON_RUN_AS_NODE
 
-  backendProcess = spawn(
-    pythonExe,
-    [backendPath],
-    {
-      env: childEnv,
-      cwd: isDev ? join(__dirname, '../../src/backend') : join(process.resourcesPath, 'backend'),
-    }
-  )
+  // Bundled ffmpeg/ffprobe go first on PATH so shutil.which() picks them over any system install.
+  const bundledBin = join(process.resourcesPath, 'bin')
+  if (!isDev && existsSync(bundledBin)) {
+    const pathKey = Object.keys(childEnv).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    childEnv[pathKey] = `${bundledBin};${childEnv[pathKey] ?? ''}`
+  }
 
-  backendProcess.stdout?.on('data', (d) => console.log('[backend]', d.toString().trim()))
-  backendProcess.stderr?.on('data', (d) => console.error('[backend]', d.toString().trim()))
-  backendProcess.on('close', (code) => console.log('[backend] exited with code', code))
+  backendProcess = spawn(command, args, { env: childEnv, cwd: backendDir, windowsHide: true })
+
+  backendProcess.stdout?.on('data', (d) => elog(`[backend stdout] ${d.toString().trim()}`))
+  backendProcess.stderr?.on('data', (d) => elog(`[backend stderr] ${d.toString().trim()}`))
+  backendProcess.on('close', (code) => elog(`[backend] exited with code ${code}`))
 }
 
 function stopBackend(): void {
-  if (backendProcess) {
-    backendProcess.kill()
-    backendProcess = null
+  if (!backendProcess) return
+  const pid = backendProcess.pid
+  backendProcess = null
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    // Force-kill the entire process tree so file handles are released immediately.
+    // A plain kill() sends SIGTERM which Python/uvicorn may ignore for several seconds,
+    // leaving proxy files locked and preventing cache cleanup.
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 3000 })
+  } else {
+    try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ }
   }
+  elog(`[backend] force-killed pid=${pid}`)
 }
 
 // ── Window ─────────────────────────────────────────────────────────────────────
@@ -105,6 +163,9 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // Allow file:// URLs from the http://localhost dev renderer.
+      // In production the renderer is already on file:// so this has no effect.
+      webSecurity: !isDev,
     },
   })
 
@@ -134,6 +195,13 @@ function createWindow(): void {
 }
 
 // ── App lifecycle ──────────────────────────────────────────────────────────────
+
+// Enable Windows platform HEVC/H.265 decoder via Media Foundation.
+// This lets Chromium play HEVC files natively without proxy transcoding.
+// Windows 10/11 ships with the HEVC codec built-in (or free from the Store).
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport')
+}
 
 app.whenReady().then(() => {
   registerIpcHandlers()

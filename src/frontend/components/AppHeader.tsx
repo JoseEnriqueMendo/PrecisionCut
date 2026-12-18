@@ -12,6 +12,7 @@ import { useProjectStore } from "../stores/projectStore";
 import { useBackendStatus } from "../hooks/useBackendStatus";
 import { useSystemStats } from "../hooks/useSystemStats";
 import { cn } from "../lib/utils";
+import { useT } from "../i18n";
 
 interface Props {
   readonly leftOpen?: boolean;
@@ -21,6 +22,7 @@ interface Props {
   readonly onOpenSettings?: () => void;
   readonly onMerge?: () => void;
   readonly onOpenFile?: () => void;
+  readonly onGoHome?: () => void;
 }
 
 export function AppHeader({
@@ -31,12 +33,14 @@ export function AppHeader({
   onOpenSettings,
   onMerge,
   onOpenFile,
+  onGoHome,
 }: Props) {
   const file = useVideoStore((s) => s.file);
   const projectPath = useProjectStore((s) => s.projectPath);
   const isDirty = useProjectStore((s) => s.isDirty);
   const { status } = useBackendStatus();
   const { cpu, ram } = useSystemStats();
+  const t = useT();
 
   const projectName = projectPath ? projectPath.split(/[\\/]/).pop() : null;
 
@@ -48,18 +52,24 @@ export function AppHeader({
           <PanelToggleBtn
             onClick={onToggleLeft}
             active={!!leftOpen}
-            title={leftOpen ? "Hide info panel" : "Show info panel"}
+            title={leftOpen ? t("header.hideInfo") : t("header.showInfo")}
           >
             <PanelLeft className="w-4 h-4" />
           </PanelToggleBtn>
         )}
 
-        <div className="flex items-center gap-1.5 px-2">
+        <button
+          type="button"
+          onClick={onGoHome}
+          title={t("header.home")}
+          disabled={!onGoHome}
+          className="flex items-center gap-1.5 px-2 py-1 rounded transition-colors disabled:cursor-default hover:enabled:bg-accent/50"
+        >
           <Scissors className="w-3.5 h-3.5 text-brand" />
           <span className="text-sm font-semibold tracking-tight text-foreground">
             PrecisionCut
           </span>
-        </div>
+        </button>
 
         {projectName && (
           <>
@@ -70,7 +80,7 @@ export function AppHeader({
             {isDirty && (
               <span
                 className="text-brand text-xs leading-none"
-                title="Unsaved changes"
+                title={t("header.unsaved")}
               >
                 •
               </span>
@@ -88,7 +98,7 @@ export function AppHeader({
         {file && onOpenFile && (
           <button
             onClick={onOpenFile}
-            title="Open another file"
+            title={t("header.openAnother")}
             className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-muted-foreground/40 hover:text-foreground hover:bg-accent transition-colors"
           >
             <FolderOpen className="w-3 h-3" />
@@ -100,12 +110,13 @@ export function AppHeader({
       <div className="no-drag flex items-center gap-3">
         {cpu && <StatBadge label="CPU" value={cpu} />}
         {ram && <StatBadge label="RAM" value={ram} />}
+        <StatBadge label="build" value={new Date(__BUILD_DATE__).toLocaleDateString("es-PE", { day: "2-digit", month: "2-digit", year: "2-digit" })} />
         <BackendBadge status={status} />
 
         {onMerge && (
           <button
             onClick={onMerge}
-            title="Merge Videos"
+            title={t("common.mergeVideos")}
             className="w-7 h-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
             <Film className="w-4 h-4" />
@@ -115,7 +126,7 @@ export function AppHeader({
         {onOpenSettings && (
           <button
             onClick={onOpenSettings}
-            title="Settings"
+            title={t("common.settings")}
             className="w-7 h-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
             <Settings className="w-4 h-4" />
@@ -126,7 +137,7 @@ export function AppHeader({
           <PanelToggleBtn
             onClick={onToggleRight}
             active={!!rightOpen}
-            title={rightOpen ? "Hide segments panel" : "Show segments panel"}
+            title={rightOpen ? t("header.hideSegments") : t("header.showSegments")}
           >
             <PanelRight className="w-4 h-4" />
           </PanelToggleBtn>
@@ -187,7 +198,8 @@ function BackendBadge({
     ready: "text-emerald-400",
     error: "text-destructive",
   };
-  const labels = { connecting: "connecting", ready: "ready", error: "offline" };
+  const t = useT();
+  const labels = { connecting: t("header.connecting"), ready: t("header.ready"), error: t("header.offline") };
   return (
     <div className="flex items-center gap-1">
       <Circle className={cn("w-2 h-2 fill-current", colors[status])} />

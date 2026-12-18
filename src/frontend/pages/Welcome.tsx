@@ -1,9 +1,11 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { motion } from "framer-motion";
-import { Scissors, FolderOpen, Upload, Film } from "lucide-react";
+import { Scissors, FolderOpen, Upload, Film, Settings } from "lucide-react";
 import { useBackendStatus } from "../hooks/useBackendStatus";
 import { useLoadVideo } from "../hooks/useLoadVideo";
 import { RecentFiles } from "../components/RecentFiles";
+import { SettingsDialog } from "../components/SettingsDialog";
+import { useT } from "../i18n";
 
 interface WelcomePageProps {
   onOpenProject?: () => void;
@@ -18,6 +20,8 @@ export function WelcomePage({
 }: WelcomePageProps) {
   const { status } = useBackendStatus();
   const { loadVideo, openVideoFile } = useLoadVideo();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const t = useT();
 
   const handleOpenFile = openVideoFile;
 
@@ -47,7 +51,7 @@ export function WelcomePage({
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: "easeOut" }}
-        className="relative z-10 flex flex-col items-center gap-8 w-full max-w-lg px-8"
+        className="relative z-10 flex flex-col items-center gap-8 w-full max-w-xl px-8"
       >
         {/* Logo */}
         <div className="flex flex-col items-center gap-3">
@@ -59,7 +63,7 @@ export function WelcomePage({
               PrecisionCut Studio
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Frame-perfect video editing
+              {t("welcome.tagline")}
             </p>
           </div>
         </div>
@@ -75,31 +79,30 @@ export function WelcomePage({
         >
           <Upload className="w-8 h-8 text-muted-foreground group-hover:text-brand transition-colors" />
           <p className="text-sm font-medium text-foreground">
-            Drop a video file here
+            {t("welcome.drop")}
           </p>
           <p className="text-xs text-muted-foreground">
-            MKV, MP4, AVI, MOV, TS, WebM — any size
+            {t("welcome.formats")}
           </p>
         </button>
 
         {/* Actions */}
-        <div className="flex items-center gap-3 w-full">
+        <div className="grid grid-cols-3 gap-3 w-full">
           <ActionButton
             icon={FolderOpen}
-            label="Open File"
+            label={t("common.openFile")}
             onClick={handleOpenFile}
             primary
             disabled={!backendReady}
           />
           <ActionButton
-            icon={Scissors}
-            label="Open Project"
-            onClick={() => onOpenProject?.()}
-            disabled={!backendReady || !onOpenProject}
+            icon={Settings}
+            label={t("common.settings")}
+            onClick={() => setSettingsOpen(true)}
           />
           <ActionButton
             icon={Film}
-            label="Merge Videos"
+            label={t("common.mergeVideos")}
             onClick={() => onMerge?.()}
             disabled={!backendReady || !onMerge}
           />
@@ -116,15 +119,22 @@ export function WelcomePage({
         {/* Backend status hint */}
         {status === "connecting" && (
           <p className="text-[11px] text-muted-foreground animate-pulse">
-            Starting backend…
+            {t("welcome.startingBackend")}
           </p>
         )}
         {status === "error" && (
           <p className="text-[11px] text-destructive">
-            Backend offline — check that Python is installed
+            {t("welcome.backendOffline")}
           </p>
         )}
       </motion.div>
+
+      <p className="absolute bottom-3 left-4 text-[10px] text-muted-foreground/40 tabular-nums">
+        build {new Date(__BUILD_DATE__).toLocaleDateString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric" })}{" "}
+        {new Date(__BUILD_DATE__).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" })}
+      </p>
+
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }
@@ -147,7 +157,7 @@ function ActionButton({
       onClick={onClick}
       disabled={disabled}
       className={[
-        "flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium",
+        "flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium whitespace-nowrap",
         "transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed",
         primary
           ? "bg-brand text-white hover:bg-brand-bright"

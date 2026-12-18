@@ -1,21 +1,20 @@
-/**
- * useLoadVideo — shared hook for opening a video file from any view.
- *
- * Handles: resetting project state, calculating the video ID (plan_v2),
- * opening the file in the player, restoring an auto-saved project, and
- * probing metadata + generating a proxy.
- */
 import { useCallback } from 'react'
 import { useVideoStore } from '../stores/videoStore'
 import { useProjectStore } from '../stores/projectStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useSegmentStore } from '../stores/segmentStore'
-import { useToastStore } from '../stores/toastStore'
+import { useToastStore, type ToastType } from '../stores/toastStore'
+import { t } from '../i18n'
 import { useIPC } from './useIPC'
 import { api } from '../services/api'
 import type { VideoMetadata, Segment } from '@shared/types'
 
-/** Shape of the JSON written by the auto-save system. */
+type IElectron = Window['electron']
+
+function getElectron(): IElectron | null {
+  return (globalThis as unknown as Window).electron ?? null
+}
+
 interface AutoSaveData {
   version: number
   videoPath: string
@@ -25,32 +24,85 @@ interface AutoSaveData {
   playheadPosition: number
 }
 
+// ── helpers extracted to keep loadVideo below the complexity threshold ────────
+
+async function resolveStorageFolder(electron: IElectron): Promise<string> {
+  let folder = useSettingsStore.getState().projectStorageFolder
+  if (!folder) {
+    folder = await electron.getDefaultStorageFolder()
+    useSettingsStore.getState().setProjectStorageFolder(folder)
+    await electron.createFolder(folder)
+  }
+  return folder
+}
+
+async function restoreAutoSave(
+  electron: IElectron,
+  videoId: string,
+  showToast: (msg: string, type?: ToastType, ms?: number) => void,
+): Promise<void> {
+  const folder = await resolveStorageFolder(electron)
+  const exists = await electron.checkAutoSaveExists(folder, videoId)
+
+  if (!exists) {
+    useSegmentStore.getState().reset()
+    return
+  }
+
+  const res = await electron.readAutoSaveProject(folder, videoId)
+  if (!res.success || !res.data) {
+    useSegmentStore.getState().reset()
+    return
+  }
+
+  const saved = res.data as AutoSaveData
+  useSegmentStore.setState({
+    segments: Array.isArray(saved.segments) ? saved.segments : [],
+    selectedId: null,
+    inPoint: null,
+    _past: [],
+    _future: [],
+  })
+  if (typeof saved.playheadPosition === 'number') {
+    useProjectStore.getState().setPendingSeekTime(saved.playheadPosition)
+  }
+  showToast(t('load.restored'), 'success', 5000)
+}
+
+async function probeVideo(
+  filePath: string,
+  setMetadata: (m: VideoMetadata) => void,
+): Promise<void> {
+  try {
+    const result = await api.probeVideo(filePath)
+    if (result.success) setMetadata(result.metadata as VideoMetadata)
+  } catch (e) {
+    console.error('Probe failed:', e)
+  }
+}
+
+// ── hook ──────────────────────────────────────────────────────────────────────
+
 export function useLoadVideo() {
   const ipc         = useIPC()
   const openFile    = useVideoStore((s) => s.openFile)
   const setMetadata = useVideoStore((s) => s.setMetadata)
-  const setProxyTask  = useVideoStore((s) => s.setProxyTask)
-  const setProxyReady = useVideoStore((s) => s.setProxyReady)
   const showToast   = useToastStore((s) => s.showToast)
 
-  /** Full load sequence: reset → open → restore auto-save → probe → proxy. */
   const loadVideo = useCallback(async (filePath: string) => {
     useProjectStore.getState().setProjectPath(null)
     useProjectStore.getState().setProjectCreatedAt(null)
     useProjectStore.getState().markClean()
 
-    // ── plan_v2: calculate video ID ──────────────────────────────────────────
-    const electron = window.electron
-    let videoId: string | null = null
-    if (electron) {
-      const idResult = await electron.calculateVideoId(filePath)
-      if (idResult.success && idResult.data) {
-        videoId = idResult.data
-        useProjectStore.getState().setCurrentVideoId(videoId)
-      }
-    }
+    const electron = getElectron()
 
-    // Open the file in the player immediately (don't wait for restore)
+    // Derive a human-readable key from the video filename (no extension).
+    // Windows-reserved chars are replaced with underscores so the key is safe
+    // as a filesystem filename across all platforms.
+    const rawBase = (filePath.split(/[\\/]/).pop() ?? '').replace(/\.[^/.]+$/, '')
+    const videoId = rawBase.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 200) || null
+    if (videoId) useProjectStore.getState().setCurrentVideoId(videoId)
+
     useProjectStore.getState().setIsApplyingProject(true)
     openFile(filePath)
 
@@ -61,59 +113,18 @@ export function useLoadVideo() {
       openedAt: new Date().toISOString(),
     })
 
-    // ── plan_v2: check for and restore auto-saved project ────────────────────
+    // Restore or reset segments
     if (electron && videoId) {
-      let folder = useSettingsStore.getState().projectStorageFolder
-      if (!folder) {
-        folder = await electron.getDefaultStorageFolder()
-        useSettingsStore.getState().setProjectStorageFolder(folder)
-        await electron.createFolder(folder)
-      }
-
-      const exists = await electron.checkAutoSaveExists(folder, videoId)
-      if (exists) {
-        const res = await electron.readAutoSaveProject(folder, videoId)
-        if (res.success && res.data) {
-          const saved = res.data as AutoSaveData
-          useSegmentStore.setState({
-            segments: Array.isArray(saved.segments) ? saved.segments : [],
-            selectedId: null,
-            inPoint: null,
-            _past: [],
-            _future: [],
-          })
-          // Zoom is intentionally NOT restored — timeline always starts fitted.
-          if (typeof saved.playheadPosition === 'number') {
-            useProjectStore.getState().setPendingSeekTime(saved.playheadPosition)
-          }
-          showToast('Proyecto restaurado automáticamente ✓', 'success', 5000)
-        }
-      }
+      await restoreAutoSave(electron, videoId, showToast)
+    } else {
+      useSegmentStore.getState().reset()
     }
 
     setTimeout(() => useProjectStore.getState().setIsApplyingProject(false), 0)
 
-    // ── Probe metadata & generate proxy ─────────────────────────────────────
-    try {
-      const result = await api.probeVideo(filePath)
-      if (result.success) setMetadata(result.metadata as VideoMetadata)
-    } catch (e) {
-      console.error('Probe failed:', e)
-    }
+    await probeVideo(filePath, setMetadata)
+  }, [ipc, openFile, setMetadata, showToast])
 
-    try {
-      const r = await api.generateProxy(filePath)
-      if (r.cached && r.proxy_path) {
-        setProxyReady(r.proxy_path)
-      } else if (r.task_id) {
-        setProxyTask(r.task_id)
-      }
-    } catch (e) {
-      console.error('Proxy failed:', e)
-    }
-  }, [ipc, openFile, setMetadata, setProxyTask, setProxyReady, showToast])
-
-  /** Opens the native file picker and loads the chosen video. */
   const openVideoFile = useCallback(async () => {
     const result = await ipc.openVideoFile()
     if (result.success && result.data) {

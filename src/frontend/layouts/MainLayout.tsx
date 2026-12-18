@@ -12,12 +12,13 @@ import { useProxyProgress } from "../hooks/useProxyProgress";
 import { useProjectAutoSave } from "../hooks/useProjectAutoSave";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { useWaveform } from "../hooks/useWaveform";
-import { useInitializeApp } from "../hooks/useInitializeApp";
 import { useLoadVideo } from "../hooks/useLoadVideo";
 import { useVideoStore } from "../stores/videoStore";
 import { useSegmentStore } from "../stores/segmentStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useJobStore } from "../stores/jobStore";
+import { api } from "../services/api";
 import { cn } from "../lib/utils";
 
 export function MainLayout({ onMerge }: Readonly<{ onMerge?: () => void }>) {
@@ -25,15 +26,31 @@ export function MainLayout({ onMerge }: Readonly<{ onMerge?: () => void }>) {
   const [queueOpen, setQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const setJobs = useJobStore((s) => s.setJobs);
+  const jobs = useJobStore((s) => s.jobs);
+
+  // Load jobs on mount so the Queue badge reflects any jobs from a previous session
+  // (backend may survive frontend restarts and have in-progress jobs)
+  useEffect(() => {
+    api.listJobs().then((r) => setJobs(r.jobs)).catch(() => {});
+  }, [setJobs]);
+
+  // Auto-open the Queue panel when a job needs user input
+  useEffect(() => {
+    if (jobs.some((j) => j.status === 'gpu_fallback_pending')) {
+      setQueueOpen(true);
+    }
+  }, [jobs]);
+
   // Panel state persisted in settingsStore
   const leftOpen = useSettingsStore((s) => s.leftPanelOpen);
   const rightOpen = useSettingsStore((s) => s.rightPanelOpen);
   const setLeft = useSettingsStore((s) => s.setLeftPanelOpen);
   const setRight = useSettingsStore((s) => s.setRightPanelOpen);
 
+  const clearVideo = useVideoStore((s) => s.clearVideo);
   const { openVideoFile } = useLoadVideo();
 
-  useInitializeApp();
   useProxyProgress();
   useKeyboardShortcuts();
   useWaveform();
@@ -56,6 +73,7 @@ export function MainLayout({ onMerge }: Readonly<{ onMerge?: () => void }>) {
         onOpenSettings={() => setSettingsOpen(true)}
         onMerge={onMerge}
         onOpenFile={openVideoFile}
+        onGoHome={clearVideo}
       />
 
       {/* Main content: left info | video | right segments */}
